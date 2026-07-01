@@ -1,6 +1,6 @@
 from browser_env import ScriptBrowserEnv, create_id_based_action
 
-CONFIG_FILE = "/home/ammar/projects/webarena/local_configs/shopping_admin_local.json"
+CONFIG_FILE = "/home/ammar/projects/hgbp-gui-agents/experiments/shopping_admin_local.json"
 
 env = ScriptBrowserEnv(
     headless=False,
@@ -12,17 +12,22 @@ env = ScriptBrowserEnv(
 
 obs, info = env.reset(options={"config_file": CONFIG_FILE})
 
-actions = [
-    "type [10] [admin]",
-    "type [13] [admin1234]",
-    "click [32]",
-]
+# actions = [
+#     "type [10] [admin]",
+#     "type [13] [admin1234]",
+#     "click [32]",
+# ]
 
-for action_str in actions:
-    action = create_id_based_action(action_str)
-    obs, reward, terminated, truncated, info = env.step(action)
+# for action_str in actions:
+#     action = create_id_based_action(action_str)
+#     obs, reward, terminated, truncated, info = env.step(action)
 
-print("Final URL:", info["page"].url)
-print(obs["text"][:3000])
-
+# print("Final URL:", info["page"].url)
+# print(obs["text"][:3000])
+# print("Final Reward:", reward)
+# print("Terminated:", terminated)
+# print("Truncated:", truncated)
+# print("Info:", info)
+print("Info keys:", info.keys())
+print("Info[page]: ", info["page"].url)
 env.close()

@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Any
+
+from online_dfs_agent.modules.state.gui_state import GUIState, GUIElement
+
+class StateObserver:
+    """
+    Converts WebArena observations into GUIState objects.
+
+    Responsibilities:
+    - extract readable observation text
+    - normalize observation text
+    - compute a stable state_id
+    - extract useful metadata such as URL, title, and element IDs
+    """
+
+    def __init__(
+        self,
+        hash_size: int = 16,
+        strip_element_ids_from_state_id: bool = True,
+        strip_focus_flags: bool = True,
+    ):
+        self.hash_size = hash_size
+        self.strip_element_ids_from_state_id = strip_element_ids_from_state_id
+        self.strip_focus_flags = strip_focus_flags
+
+    def to_state(
+        self,
+        observation: Any,
+        info: dict[str, Any] | None = None,
+    ) -> GUIState:
+        observation_text = self._extract_observation_text(observation)
+        canonical_text = self._canonicalize_observation_text(observation_text)
+
+        url = self._extract_url(info)
+        title = self._extract_title(observation_text)
+        elements = self._parse_elements(observation_text)
+        element_ids = self._extract_element_ids(observation_text)
+
+        state_id = self._make_state_id(
+            canonical_text=canonical_text,
+            url=url,
+        )
+
+        return GUIState(
+            state_id=state_id,
+            observation_text=observation_text,
+            canonical_text=canonical_text,
+            url=url,
+            title=title,
+            element_ids=element_ids,
+            elements=elements,
+            raw_observation=observation,
+            metadata=info or {},
+        )
+
+    def _make_state_id(
+        self,
+        canonical_text: str,
+        url: str | None,
+    ) -> str:
+        payload = f"url={url or ''}\n{canonical_text}"
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return digest[: self.hash_size]
+
+    def _extract_observation_text(self, observation: Any) -> str:
+        if isinstance(observation, str):
+            return observation
+
+        if isinstance(observation, dict):
+            preferred_keys = (
+                "text",
+                "accessibility_tree",
+                "a11y_tree",
+                "observation",
+            )
+
+            parts: list[str] = []
+
+            for key in preferred_keys:
+                value = observation.get(key)
+
+                if isinstance(value, str) and value.strip():
+                    parts.append(value)
+
+            if parts:
+                return "\n".join(parts)
+
+            # Avoid converting screenshots / image arrays into huge strings.
+            fallback_parts: list[str] = []
+
+            for key, value in observation.items():
+                if isinstance(value, str) and value.strip():
+                    fallback_parts.append(value)
+
+            return "\n".join(fallback_parts)
+
+        return str(observation)
+
+    def _canonicalize_observation_text(self, text: str) -> str:
+        lines: list[str] = []
+
+        for line in text.splitlines():
+            line = line.strip()
+
+            if not line:
+                continue
+
+            line = re.sub(r"\s+", " ", line)
+
+            if self.strip_focus_flags:
+                line = re.sub(r"\s*focused:\s*(True|False)", "", line)
+
+            if self.strip_element_ids_from_state_id:
+                line = re.sub(r"^\[(\d+)\]\s*", "[ID] ", line)
+
+            lines.append(line)
+
+        return "\n".join(lines)
+
+    def _extract_url(
+        self,
+        info: dict[str, Any] | None,
+    ) -> str | None:
+        return info["page"].url if info and "page" in info else None
+
+    def _extract_title(self, observation_text: str) -> str | None:
+        tab_match = re.search(
+            r"Tab\s+\d+\s+\(current\):\s*(.+)",
+            observation_text,
+        )
+
+        if tab_match:
+            return tab_match.group(1).strip()
+
+        root_match = re.search(
+            r"RootWebArea\s+'([^']+)'",
+            observation_text,
+        )
+
+        if root_match:
+            return root_match.group(1).strip()
+
+        return None
+
+    def _extract_element_ids(self, observation_text: str) -> tuple[int, ...]:
+        ids: list[int] = []
+
+        for match in re.finditer(r"^\s*\[(\d+)\]", observation_text, re.MULTILINE):
+            ids.append(int(match.group(1)))
+
+        return tuple(ids)
+    
+    def _extract_element_name(self, text: str) -> str:
+        match = re.search(r"'([^']*)'", text)
+
+        if match:
+            return match.group(1)
+
+        return ""
+        
+    def _parse_elements(self, observation_text: str) -> dict[int, GUIElement]:
+        elements: dict[int, GUIElement] = {}
+        stack: list[tuple[int, int]] = []  # (depth, element_id)
+        children: dict[int, list[int]] = {}
+
+        for line in observation_text.splitlines():
+            match = re.match(
+                r"^(\s*)\[(\d+)\]\s+([A-Za-z0-9_]+)\s*(.*)$",
+                line,
+            )
+
+            if not match:
+                continue
+
+            indent, element_id_text, role, rest = match.groups()
+
+            element_id = int(element_id_text)
+            depth = len(indent)
+            name = self._extract_element_name(rest)
+
+            while stack and stack[-1][0] >= depth:
+                stack.pop()
+
+            parent_id = stack[-1][1] if stack else None
+
+            element = GUIElement(
+                element_id=element_id,
+                role=role,
+                name=name,
+                depth=depth,
+                raw_line=line.strip(),
+                parent_id=parent_id,
+            )
+
+            elements[element_id] = element
+
+            if parent_id is not None:
+                children.setdefault(parent_id, []).append(element_id)
+
+            stack.append((depth, element_id))
+
+        for element_id, child_ids in children.items():
+            elements[element_id].children_ids = tuple(child_ids)
+
+        return elements
