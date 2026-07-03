@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Protocol
+
+from online_dfs_agent.modules.actions.gui_action import GUIAction
+from online_dfs_agent.modules.state.gui_state import GUIState
+from online_dfs_agent.modules.state.state_memory import StateMemory
+
+class DFSDecisionType(str, Enum):
+    DONE_SUCCESS = "done_success"
+    DONE_FAILURE = "done_failure"
+    EXPLORE = "explore"
+    BACKTRACK = "backtrack"
+
+@dataclass(frozen=True)
+class DFSDecision:
+    """
+    Output of the DFS controller.
+
+    Four possible outputs:
+
+    1. DONE_SUCCESS:
+        Goal state reached.
+
+    2. DONE_FAILURE:
+        Search space exhausted. No actions left and no backtracking targets.
+
+    3. EXPLORE:
+        Execute `action`.
+
+    4. BACKTRACK:
+        Do not execute an action.
+        Reset the environment and replay `target_state.path_actions`.
+    """
+
+    decision_type: DFSDecisionType
+    state: GUIState
+    reason: str
+
+    action: GUIAction | None = None
+    target_state: GUIState | None = None
+
+    @property
+    def is_done(self) -> bool:
+        return self.decision_type in {
+            DFSDecisionType.DONE_SUCCESS,
+            DFSDecisionType.DONE_FAILURE,
+        }
+
+    @property
+    def is_success(self) -> bool:
+        return self.decision_type == DFSDecisionType.DONE_SUCCESS
+
+    @property
+    def is_failure(self) -> bool:
+        return self.decision_type == DFSDecisionType.DONE_FAILURE
+
+    @property
+    def is_explore(self) -> bool:
+        return self.decision_type == DFSDecisionType.EXPLORE
+
+    @property
+    def is_backtrack(self) -> bool:
+        return self.decision_type == DFSDecisionType.BACKTRACK
+
+
+class CompletionDetectorProtocol(Protocol):
+    def is_goal(self, state: GUIState) -> bool:
+        ...
+
+
+class ActionGeneratorProtocol(Protocol):
+    def get_available_actions(self, state: GUIState) -> list[GUIAction | str]:
+        ...
+
+
+class MockCompletionDetector:
+    """
+    Temporary placeholder.
+
+    Later replace this with:
+        online_dfs_agent.modules.completion.completion_detector
+    """
+
+    def is_goal(self, state: GUIState) -> bool:
+        return False
+
+
+class MockActionGenerator:
+    """
+    Temporary placeholder.
+
+    Later replace this with:
+        online_dfs_agent.modules.actions.action_generator
+    """
+
+    def get_available_actions(self, state: GUIState) -> list[GUIAction | str]:
+        return []
+
+
+@dataclass
+class OnlineDFSController:
+    """
+    Online DFS controller adapted to the reset-and-replay GUI pipeline.
+
+    Responsibilities:
+    - keep DFS memory:
+        result[(state_id, action)] = next_state_id
+        untried[state_id] = actions not tried yet
+        unbacktracked[state_id] = previous states to return to
+    - ask completion detector whether current state is goal
+    - ask action generator for available actions in a new state
+    - decide whether to explore, backtrack, succeed, or fail
+    """
+
+    completion_detector: CompletionDetectorProtocol = field(
+        default_factory=MockCompletionDetector
+    )
+    action_generator: ActionGeneratorProtocol = field(
+        default_factory=MockActionGenerator
+    )
+
+    result: dict[tuple[str, GUIAction], str] = field(default_factory=dict)
+    untried: dict[str, list[GUIAction]] = field(default_factory=dict)
+    unbacktracked: dict[str, list[str]] = field(default_factory=dict)
+    
+    state_memory: StateMemory = field(default_factory=StateMemory)
+
+    previous_state_id: str | None = None
+    previous_action: GUIAction | None = None
+
+    step_count: int = 0
+    backtrack_count: int = 0
+
+    def reset(self) -> None:
+        self.result.clear()
+        self.untried.clear()
+        self.unbacktracked.clear()
+        self.state_memory.reset()
+
+        self.previous_state_id = None
+        self.previous_action = None
+
+        self.step_count = 0
+        self.backtrack_count = 0
+
+    def next_decision(self, state: GUIState) -> DFSDecision:
+        """
+        Main controller call.
+
+        The runner should call this once for each current observed GUIState.
+        """
+
+        self.state_memory.add(state)        
+        self._record_arrival(state)
+
+        if self.completion_detector.is_goal(state):
+            return self._done_success(state, "goal state reached")
+
+        if state.state_id not in self.untried:
+            available_actions = self.action_generator.get_available_actions(state)
+
+            self.untried[state.state_id] = self._prepare_untried_actions(
+                state_id=state.state_id,
+                actions=available_actions,
+            )
+
+            self.unbacktracked.setdefault(state.state_id, [])
+
+        if self.untried[state.state_id]:
+            action = self.untried[state.state_id].pop(0)
+
+            self._remember_pending_transition(
+                state_id=state.state_id,
+                action=action,
+            )
+
+            self.step_count += 1
+
+            return DFSDecision(
+                decision_type=DFSDecisionType.EXPLORE,
+                state=state,
+                action=action,
+                reason="explore untried action",
+            )
+
+        target_state = self._pop_backtrack_target(state.state_id)
+
+        if target_state is not None:
+            self._clear_pending_transition()
+            self.backtrack_count += 1
+
+            return DFSDecision(
+                decision_type=DFSDecisionType.BACKTRACK,
+                state=state,
+                target_state=target_state,
+                reason=f"state exhausted, backtrack to {target_state.state_id}",
+            )
+
+        return self._done_failure(
+            state=state,
+            reason="state exhausted and no backtracking target remains",
+        )
+
+    def _record_arrival(self, current_state: GUIState) -> None:
+        """
+        Records the transition caused by the previously selected exploration action.
+
+        Equivalent to:
+            result[s, a] = s'
+
+        Important:
+            Backtracking itself is not an action here.
+            So reset-and-replay must not create a result transition.
+        """
+
+        if self.previous_state_id is None or self.previous_action is None:
+            return
+
+        transition = (self.previous_state_id, self.previous_action)
+
+        if transition not in self.result:
+            self.result[transition] = current_state.state_id
+
+        if current_state.state_id != self.previous_state_id:
+            self.unbacktracked.setdefault(current_state.state_id, [])
+
+            if self.previous_state_id not in self.unbacktracked[current_state.state_id]:
+                self.unbacktracked[current_state.state_id].insert(
+                    0,
+                    self.previous_state_id,
+                )
+
+        self._clear_pending_transition()
+
+    def _prepare_untried_actions(
+        self,
+        state_id: str,
+        actions: list[GUIAction | str],
+    ) -> list[GUIAction]:
+        prepared: list[GUIAction] = []
+        seen_raw_actions: set[str] = set()
+
+        for action in actions:
+            gui_action = self._ensure_gui_action(action)
+
+            if self._is_excluded_exploration_action(gui_action):
+                continue
+
+            if gui_action.raw in seen_raw_actions:
+                continue
+
+            if (state_id, gui_action) in self.result:
+                continue
+
+            prepared.append(gui_action)
+            seen_raw_actions.add(gui_action.raw)
+
+        return prepared
+
+    def _ensure_gui_action(self, action: GUIAction | str) -> GUIAction:
+        if isinstance(action, GUIAction):
+            return action
+
+        return GUIAction.from_raw(action)
+
+    def _is_excluded_exploration_action(self, action: GUIAction) -> bool:
+        """
+        These are real WebArena actions, but we do not use them as normal DFS
+        exploration branches.
+
+        Backtracking is handled by BACKTRACK decision + reset/replay.
+        """
+
+        raw = action.to_raw()
+
+        if raw in {"go_back", "go_forward"}:
+            return True
+
+        if raw.startswith("stop"):
+            return True
+
+        return False
+
+    def _pop_backtrack_target(self, state_id: str) -> GUIState | None:
+        targets = self.unbacktracked.get(state_id, [])
+
+        while targets:
+            target_state_id = targets.pop(0)
+            target_state = self.state_memory.get(target_state_id)
+
+            if target_state is not None:
+                return target_state
+
+        return None
+
+    
+    def _remember_pending_transition(
+        self,
+        state_id: str,
+        action: GUIAction,
+    ) -> None:
+        self.previous_state_id = state_id
+        self.previous_action = action
+
+    def _clear_pending_transition(self) -> None:
+        self.previous_state_id = None
+        self.previous_action = None
+
+    def _done_success(self, state: GUIState, reason: str) -> DFSDecision:
+        self._clear_pending_transition()
+
+        return DFSDecision(
+            decision_type=DFSDecisionType.DONE_SUCCESS,
+            state=state,
+            reason=reason,
+        )
+
+    def _done_failure(self, state: GUIState, reason: str) -> DFSDecision:
+        self._clear_pending_transition()
+
+        return DFSDecision(
+            decision_type=DFSDecisionType.DONE_FAILURE,
+            state=state,
+            reason=reason,
+        )
+
+    def get_untried_count(self, state_id: str) -> int:
+        return len(self.untried.get(state_id, []))
+
+    def get_unbacktracked_count(self, state_id: str) -> int:
+        return len(self.unbacktracked.get(state_id, []))
+
+    def num_known_transitions(self) -> int:
+        return len(self.result)
+
+    def num_known_states(self) -> int:
+        return self.state_memory.num_states()

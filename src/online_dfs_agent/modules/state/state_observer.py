@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from online_dfs_agent.modules.state.gui_state import GUIState, GUIElement
+from online_dfs_agent.modules.actions.gui_action import GUIAction
 
 class StateObserver:
     """
@@ -31,6 +32,7 @@ class StateObserver:
         self,
         observation: Any,
         info: dict[str, Any] | None = None,
+        path_actions: list[GUIAction] | tuple[GUIAction, ...] | None = None,
     ) -> GUIState:
         observation_text = self._extract_observation_text(observation)
         canonical_text = self._canonicalize_observation_text(observation_text)
@@ -44,6 +46,8 @@ class StateObserver:
             canonical_text=canonical_text,
             url=url,
         )
+        
+        path_actions_tuple = tuple(path_actions or ())
 
         return GUIState(
             state_id=state_id,
@@ -53,6 +57,8 @@ class StateObserver:
             title=title,
             element_ids=element_ids,
             elements=elements,
+            path_actions=path_actions_tuple,
+            depth=len(path_actions_tuple),
             raw_observation=observation,
             metadata=info or {},
         )
