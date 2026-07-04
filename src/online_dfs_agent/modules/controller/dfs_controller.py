@@ -10,6 +10,8 @@ from online_dfs_agent.modules.memory.state_memory import StateMemory
 from online_dfs_agent.modules.memory.failure_memory import FailureMemory
 from online_dfs_agent.modules.completion.completion_context import CompletionContext
 from online_dfs_agent.modules.completion.completion_detector import LLMCompletionDetector, CompletionDetectorProtocol
+from online_dfs_agent.modules.actions.actions_generator import ActionGeneratorProtocol, LLMActionGenerator
+from online_dfs_agent.modules.actions.action_generator_context import ActionGeneratorContext
 
 class DFSDecisionType(str, Enum):
     DONE_SUCCESS = "done_success"
@@ -69,25 +71,6 @@ class DFSDecision:
         return self.decision_type == DFSDecisionType.BACKTRACK
 
 
-
-class ActionGeneratorProtocol(Protocol):
-    def get_available_actions(self, state: GUIState) -> list[GUIAction | str]:
-        ...
-
-
-
-class MockActionGenerator:
-    """
-    Temporary placeholder.
-
-    Later replace this with:
-        online_dfs_agent.modules.actions.action_generator
-    """
-
-    def get_available_actions(self, state: GUIState) -> list[GUIAction | str]:
-        return []
-
-
 @dataclass
 class OnlineDFSController:
     """
@@ -107,7 +90,7 @@ class OnlineDFSController:
         default_factory=LLMCompletionDetector
     )
     action_generator: ActionGeneratorProtocol = field(
-        default_factory=MockActionGenerator
+        default_factory=LLMActionGenerator
     )
 
     result: dict[tuple[str, GUIAction], str] = field(default_factory=dict)
@@ -140,6 +123,7 @@ class OnlineDFSController:
 
     def next_decision(self, state: GUIState, 
                       completion_context: CompletionContext,
+                      action_generator_context: ActionGeneratorContext
                       ) -> DFSDecision:
         """
         Main controller call.
@@ -159,7 +143,7 @@ class OnlineDFSController:
             )
 
         if state.state_id not in self.untried:
-            available_actions = self.action_generator.get_available_actions(state)
+            available_actions = self.action_generator.get_available_actions(state, action_generator_context)
 
             self.untried[state.state_id] = self._prepare_untried_actions(
                 state_id=state.state_id,

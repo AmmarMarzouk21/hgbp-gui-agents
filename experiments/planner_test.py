@@ -6,11 +6,11 @@ import sys
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from online_dfs_agent.modules.planning.planner import Planner
+from online_dfs_agent.modules.planning.planner import LLMPlanner
 
 
 def main() -> None:
-    planner = Planner()
+    planner = LLMPlanner()
 
     plan = planner.plan(
         "Sign in to the Magento admin panel using the provided credentials."

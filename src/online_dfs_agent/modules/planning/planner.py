@@ -9,7 +9,7 @@ from online_dfs_agent.modules.planning.task_plan import PlanStep, TaskPlan
 
 
 @dataclass
-class Planner:
+class LLMPlanner:
     """
     High-level planner.
 

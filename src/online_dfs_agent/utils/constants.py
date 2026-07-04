@@ -1,5 +1,7 @@
 from typing import Literal
 
+TYPING_MAX_LENGTH = 100
+
 SPECIAL_KEYS = (
     "Enter",
     "Tab",
