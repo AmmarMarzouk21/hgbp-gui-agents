@@ -4,15 +4,18 @@ import re
 from dataclasses import dataclass
 
 from online_dfs_agent.modules.actions.gui_action import GUIAction
-from online_dfs_agent.modules.state.gui_state import GUIState
-from online_dfs_agent.utils.constants import SPECIAL_KEYS, TYPING_MAX_LENGTH, MAX_PAGE_NUMBER
+from online_dfs_agent.modules.state.gui_state import GUIElement, GUIState
+from online_dfs_agent.utils.constants import (
+    MAX_PAGE_NUMBER,
+    SPECIAL_KEYS,
+    TYPING_MAX_LENGTH,
+)
 
 
 @dataclass
 class ValidActions:
     """
-    Generates all syntactically valid WebArena ID-based actions that can be
-    constructed from the current GUIState.
+    Generates mechanically valid WebArena ID-based actions from the current GUIState.
     """
 
     dummy_text: str = "dummy"
@@ -35,8 +38,15 @@ class ValidActions:
 
     include_stop: bool = True
 
+    # If a textbox already exposes a StaticText child value, do not generate
+    # another type action for it.
+    skip_filled_text_inputs: bool = True
+
     scroll_directions: tuple[str, ...] = ("down", "up")
-    type_enter_flags: tuple[int, ...] = (0, 1)
+
+    # [1] means type + press Enter. For now this is dangerous because it can
+    # submit forms too early, e.g. typing username then pressing Enter.
+    type_enter_flags: tuple[int, ...] = (0,)
 
     def get_available_actions(self, state: GUIState) -> list[GUIAction]:
         raw_actions: list[str] = []
@@ -48,19 +58,25 @@ class ValidActions:
 
     def _element_actions(self, state: GUIState) -> list[str]:
         raw_actions: list[str] = []
-
         text = self.dummy_text[:TYPING_MAX_LENGTH]
 
         for element_id in state.element_ids:
-            if self.include_click:
+            element = state.elements.get(element_id)
+
+            if element is None:
+                continue
+
+            if self.include_click and self._is_clickable_element(element, state):
                 raw_actions.append(f"click [{element_id}]")
 
-            if self.include_hover:
+            if self.include_hover and self._is_hoverable_element(element, state):
                 raw_actions.append(f"hover [{element_id}]")
 
-            if self.include_type:
+            if self.include_type and self._is_typeable_element(element, state):
                 for enter_flag in self.type_enter_flags:
-                    raw_actions.append(f"type [{element_id}] [{text}] [{enter_flag}]")
+                    raw_actions.append(
+                        f"type [{element_id}] [{text}] [{enter_flag}]"
+                    )
 
         return raw_actions
 
@@ -79,7 +95,6 @@ class ValidActions:
             raw_actions.append("new_tab")
 
         if self.include_close_tab:
-            # WebArena parser uses close_tab.
             raw_actions.append("close_tab")
 
         if self.include_tab_focus:
@@ -100,6 +115,141 @@ class ValidActions:
 
         return raw_actions
 
+    def _is_clickable_element(
+        self,
+        element: GUIElement,
+        state: GUIState,
+    ) -> bool:
+        role = element.role.lower()
+
+        if role in {
+            "button",
+            "link",
+            "checkbox",
+            "radio",
+            "combobox",
+            "menuitem",
+            "menuitemcheckbox",
+            "menuitemradio",
+            "option",
+            "tab",
+            "treeitem",
+            "switch",
+            "slider",
+            "spinbutton",
+        }:
+            return True
+
+        # Text inputs are clickable/focusable.
+        if role in {"textbox", "searchbox"}:
+            return True
+
+        # WebArena/Chrome accessibility tree may expose images or text inside
+        # clickable parents. Keep them only if the parent is clickable.
+        if role in {"img", "statictext"}:
+            return self._has_clickable_parent(element, state)
+
+        return False
+
+    def _is_hoverable_element(
+        self,
+        element: GUIElement,
+        state: GUIState,
+    ) -> bool:
+        role = element.role.lower()
+
+        if role in {
+            "button",
+            "link",
+            "menuitem",
+            "menuitemcheckbox",
+            "menuitemradio",
+            "option",
+            "tab",
+            "treeitem",
+        }:
+            return True
+
+        if role in {"img", "statictext"}:
+            return self._has_clickable_parent(element, state)
+
+        return False
+
+    def _is_typeable_element(
+        self,
+        element: GUIElement,
+        state: GUIState,
+    ) -> bool:
+        role = element.role.lower()
+
+        if role not in {
+            "textbox",
+            "searchbox",
+            "combobox",
+            "spinbutton",
+        }:
+            return False
+
+        if self.skip_filled_text_inputs and self._text_input_has_value(element, state):
+            return False
+
+        return True
+
+    def _has_clickable_parent(
+        self,
+        element: GUIElement,
+        state: GUIState,
+    ) -> bool:
+        parent_id = element.parent_id
+
+        if parent_id is None:
+            return False
+
+        parent = state.elements.get(parent_id)
+
+        if parent is None:
+            return False
+
+        return parent.role.lower() in {
+            "button",
+            "link",
+            "checkbox",
+            "radio",
+            "combobox",
+            "menuitem",
+            "menuitemcheckbox",
+            "menuitemradio",
+            "option",
+            "tab",
+            "treeitem",
+            "switch",
+        }
+
+    def _text_input_has_value(
+        self,
+        element: GUIElement,
+        state: GUIState,
+    ) -> bool:
+        """
+        WebArena accessibility tree often represents typed input value as a
+        StaticText child under the textbox.
+
+        Example:
+            [10] textbox 'Username *'
+                    [47] StaticText 'admin'
+        """
+
+        for child_id in element.children_ids:
+            child = state.elements.get(child_id)
+
+            if child is None:
+                continue
+
+            if child.role.lower() == "statictext" and child.name.strip():
+                return True
+
+        return False
+
     def _extract_tab_indices(self, state: GUIState) -> list[int]:
         tab_indices: list[int] = []
 
@@ -109,7 +259,6 @@ class ValidActions:
         if not tab_indices:
             tab_indices.append(0)
 
-        # Deduplicate only. No semantic validation.
         return sorted(set(tab_indices))[:MAX_PAGE_NUMBER]
 
     def _to_gui_actions(self, raw_actions: list[str]) -> list[GUIAction]:

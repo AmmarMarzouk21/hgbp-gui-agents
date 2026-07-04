@@ -31,7 +31,7 @@ from online_dfs_agent.modules.state.state_observer import StateObserver
 TASK_CONFIG = str(REPO_ROOT / "experiments" / "shopping_admin_local.json")
 
 TASK_INSTRUCTION = (
-    "Log into the Magento Admin page using username admin and password password123. "
+    "Log into the Magento Admin page using username admin and password admin1234. "
     "The task is complete when the admin dashboard or authenticated admin area is visible."
 )
 
@@ -161,7 +161,10 @@ def main() -> None:
 
         state = reset_result.state
 
+        print("Calling LLM Planner to generate high-level plan...")
         plan = planner.plan(TASK_INSTRUCTION)
+        print("Generated Plan:")
+        print(plan.as_text())
 
         for step_index in range(1, MAX_DFS_DECISIONS + 1):
             print("=" * 100)

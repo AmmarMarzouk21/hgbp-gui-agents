@@ -7,7 +7,6 @@ from dataclasses import dataclass
 class PlanStep:
     index: int
     description: str
-    status: str = "pending"
 
 
 @dataclass(frozen=True)
@@ -17,7 +16,7 @@ class TaskPlan:
 
     def as_text(self) -> str:
         return "\n".join(
-            f"{step.index}. [{step.status}] {step.description}"
+            f"{step.index}. {step.description}"
             for step in self.steps
         )
 

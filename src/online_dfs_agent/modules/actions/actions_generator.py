@@ -67,7 +67,7 @@ class LLMActionGenerator:
         all_actions = tuple(self.base_action_generator.get_available_actions(state))
         
         print("LLMActionGenerator: Found", len(all_actions), "candidate actions.")
-
+        print("LLMActionGenerator: Candidate actions:", [action.to_raw() for action in all_actions])
         if context is None:
             context = ActionGenerationContext(
                 task_instruction="",
@@ -81,18 +81,21 @@ class LLMActionGenerator:
                 all_actions=all_actions,
             )
 
-
+        user_prompt = self._user_prompt(context, candidates=all_actions)
         response = self.llm_client.chat(
             system_prompt=self._system_prompt(),
-            user_prompt=self._user_prompt(context, candidates=all_actions),
+            user_prompt=user_prompt,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
         )
+        print("LLMActionGenerator response:", response)
 
         kept_actions = self._parse_response_preserve_candidate_order(
             response=response,
             candidates=all_actions,
         )
+        
+        print("LLMActionGenerator kept:", [action.to_raw() for action in kept_actions])
 
         return kept_actions
 
@@ -148,31 +151,32 @@ class LLMActionGenerator:
         Candidate actions:
         {self._format_candidate_actions(candidates, context.current_state)}
 
-        Return JSON only using this exact schema:
+        Return JSON only using this exact schema.
+
         {{
-        "keep_actions": [
-            "click [32]",
-            "type [10] [admin] [1]"
-        ],
-        "filtered_out": [
-            {{
-            "raw": "click [99]",
-            "reason": "static layout element unrelated to any interaction"
-            }}
-        ]
+        "keep_candidate_indices": [],
+        "type_rewrites": {{}},
+        "filtered_out_indices": []
         }}
 
+        Meaning:
+        - keep_candidate_indices: list of candidate numbers to keep.
+        - type_rewrites: object mapping candidate number to rewritten type action.
+        - filtered_out_indices: list of candidate numbers removed.
+
         Rules:
-        - Treat keep_actions as a SET, not an ordered list.
-        - The program will preserve the original candidate order.
-        - Keep every action that is even mildly plausible.
+        - Candidate numbers must come only from the Candidate actions list.
+        - Do not invent new candidate numbers.
+        - Do not copy candidate numbers from this instruction.
+        - Do not return raw actions inside keep_candidate_indices.
+        - For click actions, only include the candidate number.
+        - For type actions, include the candidate number in keep_candidate_indices and put the rewritten action in type_rewrites.
+        - Type rewrite format must be: type [element_id] [text] [0 or 1].
+        - Use enter flag [0] for normal form fields.
+        - Do not use enter flag [1] unless the task explicitly requires pressing Enter.
+        - Do not type into a field that already contains the required value.
+        - Keep every action that is mildly plausible.
         - Remove only actions that clearly make no sense.
-        - Do not remove an action just because another action looks better.
-        - Do not remove exploratory actions that may reveal needed information.
-        - Do not output stop, go_back, or go_forward.
-        - For type actions, you should replace dummy text with task-specific text.
-        - Type action format must stay: type [element_id] [text] [0 or 1].
-        - Type text length must be <= {TYPING_MAX_LENGTH}.
         - No markdown.
         - No explanation outside JSON.
         """.strip()
@@ -186,10 +190,11 @@ class LLMActionGenerator:
 
         for index, action in enumerate(candidates, start=1):
             element = self._element_for_action(action, state)
+
             lines.append(
-                f"{index}. {action.to_raw()} | "
-                f"type={action.action_type.name} | "
-                f"{self._format_element(element)}"
+                f"{index}. raw={action.to_raw()} | "
+                f"action_type={action.action_type.name} | "
+                f"{self._format_element(element, state)}"
             )
 
         return "\n".join(lines)
@@ -220,79 +225,147 @@ class LLMActionGenerator:
         return "\n".join(lines)
 
     def _parse_response_preserve_candidate_order(
-        self,
-        response: str,
-        candidates: tuple[GUIAction, ...],
+    self,
+    response: str,
+    candidates: tuple[GUIAction, ...],
     ) -> list[GUIAction]:
         try:
             data = self._parse_json(response)
         except ValueError:
             return []
 
-        raw_keep_actions = data.get("keep_actions", [])
+        raw_keep_indices = data.get("keep_candidate_indices", [])
+        raw_type_rewrites = data.get("type_rewrites", {})
 
-        if not isinstance(raw_keep_actions, list):
+        if not isinstance(raw_keep_indices, list):
             return []
 
-        keep_exact_raw: set[str] = set()
-        keep_type_by_key: dict[tuple[str, str], GUIAction] = {}
+        if not isinstance(raw_type_rewrites, dict):
+            raw_type_rewrites = {}
 
-        for item in raw_keep_actions:
-            if not isinstance(item, str):
-                continue
+        keep_indices: set[int] = set()
 
-            raw = item.strip()
-
-            if not raw:
-                continue
-
+        for item in raw_keep_indices:
             try:
-                action = GUIAction.from_raw(raw)
-            except Exception:
+                index = int(item)
+            except (TypeError, ValueError):
                 continue
 
-            if action.action_type == ActionTypes.TYPE:
-                key = self._type_action_key(action)
+            if 1 <= index <= len(candidates):
+                keep_indices.add(index)
 
-                if key is None:
-                    continue
+        type_rewrites: dict[int, GUIAction] = {}
 
-                if action.text is None:
-                    continue
-
-                if len(action.text) > TYPING_MAX_LENGTH:
-                    continue
-
-                keep_type_by_key[key] = action
+        for raw_index, raw_action in raw_type_rewrites.items():
+            try:
+                index = int(raw_index)
+            except (TypeError, ValueError):
+                print(f"Invalid type rewrite index: {raw_index}")
                 continue
 
-            keep_exact_raw.add(action.raw)
+            if not (1 <= index <= len(candidates)):
+                continue
+
+            if not isinstance(raw_action, str):
+                continue
+
+            candidate = candidates[index - 1]
+
+            if candidate.action_type != ActionTypes.TYPE:
+                print(f"Invalid type rewrite action: {raw_action}")
+                continue
+
+            rewritten_action = self._parse_type_rewrite(raw_action)
+
+            if rewritten_action is None:
+                print(f"Failed to parse type rewrite action: {raw_action}")
+                continue
+
+            if rewritten_action.action_type != ActionTypes.TYPE:
+                continue
+
+            if rewritten_action.text is None:
+                continue
+
+            if len(rewritten_action.text) > TYPING_MAX_LENGTH:
+                continue
+
+            # The rewrite must still target the same type candidate.
+            # It may only replace dummy text, not change the field.
+            if self._type_action_key(candidate) != self._type_action_key(rewritten_action):
+                continue
+
+            type_rewrites[index] = rewritten_action
 
         kept: list[GUIAction] = []
-        seen: set[str] = set()
 
-        for action in candidates:
-            action_to_keep: GUIAction | None = None
-
-            if action.raw in keep_exact_raw:
-                action_to_keep = action
-
-            elif action.action_type == ActionTypes.TYPE:
-                key = self._type_action_key(action)
-
-                if key is not None and key in keep_type_by_key:
-                    action_to_keep = keep_type_by_key[key]
-
-            if action_to_keep is None:
+        for index, candidate in enumerate(candidates, start=1):
+            if index not in keep_indices:
                 continue
 
-            if action_to_keep.raw in seen:
+            if candidate.action_type == ActionTypes.TYPE:
+                if index not in type_rewrites:
+                    continue
+
+                kept.append(type_rewrites[index])
                 continue
 
-            kept.append(action_to_keep)
-            seen.add(action_to_keep.raw)
+            kept.append(candidate)
 
         return kept
+
+    def _parse_type_rewrite(
+        self,
+        raw_action: str,
+    ) -> GUIAction | None:
+        """
+        Accepts:
+            type [10] [admin] [0]
+
+        Also repairs common LLM mistake:
+            type [10] admin [0]
+        """
+
+        raw_action = raw_action.strip()
+
+        # First try official WebArena format.
+        try:
+            action = GUIAction.from_raw(raw_action)
+
+            if action.action_type == ActionTypes.TYPE:
+                return action
+        except Exception:
+            pass
+
+        # Repair missing brackets around text:
+        # type [10] admin [0]
+        # type [10] password123 [0]
+        match = re.fullmatch(
+            r"type\s+\[(\d+)\]\s+(.+)\s+\[([01])\]",
+            raw_action,
+            flags=re.DOTALL,
+        )
+
+        if not match:
+            return None
+
+        element_id, text, enter_flag = match.groups()
+        text = text.strip()
+
+        if text.startswith("[") and text.endswith("]"):
+            text = text[1:-1]
+
+        repaired_raw = f"type [{element_id}] [{text}] [{enter_flag}]"
+
+        try:
+            action = GUIAction.from_raw(repaired_raw)
+        except Exception:
+            return None
+
+        if action.action_type != ActionTypes.TYPE:
+            return None
+
+        return action
 
     def _parse_json(self, text: str) -> dict:
         text = text.strip()
@@ -350,14 +423,34 @@ class LLMActionGenerator:
 
         return state.elements.get(element_id)
 
-    def _format_element(self, element: GUIElement | None) -> str:
+    def _format_element(
+        self,
+        element: GUIElement | None,
+        state: GUIState | None = None,
+    ) -> str:
         if element is None:
             return "element=None"
+
+        child_descriptions: list[str] = []
+
+        if state is not None:
+            for child_id in element.children_ids:
+                child = state.elements.get(child_id)
+
+                if child is None:
+                    continue
+
+                child_descriptions.append(
+                    f"[{child.element_id}] role={child.role} name={child.name!r}"
+                )
+
+        children_text = "; ".join(child_descriptions) or "none"
 
         return (
             f"element_id={element.element_id}; "
             f"role={element.role}; "
             f"name={element.name!r}; "
             f"parent_id={element.parent_id}; "
-            f"children={element.children_ids}"
+            f"children_ids={element.children_ids}; "
+            f"children={children_text}"
         )
