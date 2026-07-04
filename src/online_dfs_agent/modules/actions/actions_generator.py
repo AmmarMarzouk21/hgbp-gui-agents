@@ -65,6 +65,8 @@ class LLMActionGenerator:
         context: ActionGenerationContext | None = None,
     ) -> list[GUIAction]:
         all_actions = tuple(self.base_action_generator.get_available_actions(state))
+        
+        print("LLMActionGenerator: Found", len(all_actions), "candidate actions.")
 
         if context is None:
             context = ActionGenerationContext(

@@ -130,10 +130,16 @@ class OnlineDFSController:
 
         The runner should call this once for each current observed GUIState.
         """
+        print("Controller: Current untried length:", len(self.untried.get(state.state_id, [])))
+        print("Controller: Current unbacktracked length:", len(self.unbacktracked.get(state.state_id, [])))
+        print("Controller: Current known transitions:", len(self.result))
 
         self.state_memory.add(state)        
         self._record_arrival(state)
+        
+        print("Controller: Called completion detector...")
         completion_result = self.completion_detector.detect(completion_context)
+        print("Controller: Completion Detector Result: ", completion_result)
 
         if completion_result.is_complete:
             return self._done_success(
@@ -142,8 +148,11 @@ class OnlineDFSController:
             )
 
         if state.state_id not in self.untried:
+            print("Controller: New state id: ", state.state_id)
+            print("Controller: Calling action generator...")
             available_actions = self.action_generator.get_available_actions(state, action_generator_context)
-
+            print("Controller: generated", len(available_actions), "filtered actions.")
+            print("Controller: Available actions:", [a.to_raw() for a in available_actions])
             self.untried[state.state_id] = self._prepare_untried_actions(
                 state_id=state.state_id,
                 actions=available_actions,
@@ -152,6 +161,8 @@ class OnlineDFSController:
             self.unbacktracked.setdefault(state.state_id, [])
 
         if self.untried[state.state_id]:
+            print("Controller: Untried actions available for state id:", state.state_id)
+            print("Controller: Chosen action:", self.untried[state.state_id][0].to_raw())
             action = self.untried[state.state_id].pop(0)
 
             self._remember_pending_transition(
@@ -171,6 +182,8 @@ class OnlineDFSController:
         target_state = self._pop_backtrack_target(state.state_id)
 
         if target_state is not None:
+            print("Controller: Backtracking from state id:", state.state_id, "to target state id:", target_state.state_id)
+            print("Controller: Saving failed path...")
             self.failure_memory.add_failed_path(
                 source_state_id=state.state_id,
                 target_state_id=target_state.state_id,
@@ -191,6 +204,7 @@ class OnlineDFSController:
             )
 
 
+        print("Controller: No untried actions and no backtracking targets for state id:", state.state_id)
         self.failure_memory.add_failed_path(
             source_state_id=state.state_id,
             target_state_id=None,
@@ -243,22 +257,25 @@ class OnlineDFSController:
     ) -> list[GUIAction]:
         prepared: list[GUIAction] = []
         seen_raw_actions: set[str] = set()
-
+        print("Controller: Preparing untried actions for state id:", state_id)
         for action in actions:
             gui_action = self._ensure_gui_action(action)
 
             if self._is_excluded_exploration_action(gui_action):
+                print("Controller: Excluding action from untried:", gui_action.to_raw())
                 continue
 
             if gui_action.raw in seen_raw_actions:
+                print("Controller: Skipping duplicate action:", gui_action.to_raw())
                 continue
 
             if (state_id, gui_action) in self.result:
+                print("Controller: Skipping already executed action:", gui_action.to_raw())
                 continue
 
             prepared.append(gui_action)
             seen_raw_actions.add(gui_action.raw)
-
+        print("Controller: Prepared", len(prepared), "untried actions for state id:", state_id)
         return prepared
 
     def _ensure_gui_action(self, action: GUIAction | str) -> GUIAction:

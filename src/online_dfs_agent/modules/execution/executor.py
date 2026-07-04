@@ -113,6 +113,7 @@ class Executor:
         return self._no_op(decision)
 
     def _execute_explore(self, decision: DFSDecision) -> ExecutionResult:
+        print("Executor: Executing EXPLORE action:", decision.action.to_raw())
         action = decision.action
 
         step_result = self.adapter.execute_action(action.to_raw())
@@ -144,6 +145,7 @@ class Executor:
         )
 
     def _execute_backtrack(self, decision: DFSDecision) -> ExecutionResult:
+        print("Executor: Executing BACKTRACK to target state id:", decision.target_state.state_id)
         target_state = decision.target_state
 
         initial_observation = self.adapter.reset(self.task_config_path)

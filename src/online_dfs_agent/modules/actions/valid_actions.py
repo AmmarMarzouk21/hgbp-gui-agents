@@ -19,19 +19,19 @@ class ValidActions:
     dummy_stop_answer: str = "done"
 
     include_click: bool = True
-    include_hover: bool = True
+    include_hover: bool = False
     include_type: bool = True
 
-    include_scroll: bool = True
-    include_press: bool = True
+    include_scroll: bool = False
+    include_press: bool = False
 
-    include_new_tab: bool = True
-    include_close_tab: bool = True
-    include_tab_focus: bool = True
+    include_new_tab: bool = False
+    include_close_tab: bool = False
+    include_tab_focus: bool = False
 
-    include_go_back: bool = True
-    include_go_forward: bool = True
-    include_goto_current_url: bool = True
+    include_go_back: bool = False
+    include_go_forward: bool = False
+    include_goto_current_url: bool = False
 
     include_stop: bool = True
 
