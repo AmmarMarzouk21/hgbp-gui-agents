@@ -1,6 +1,7 @@
 from typing import Literal
 
 TYPING_MAX_LENGTH = 100
+MAX_PAGE_NUMBER = 100
 
 SPECIAL_KEYS = (
     "Enter",

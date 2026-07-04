@@ -11,7 +11,7 @@ from online_dfs_agent.modules.memory.failure_memory import FailureMemory
 from online_dfs_agent.modules.completion.completion_context import CompletionContext
 from online_dfs_agent.modules.completion.completion_detector import LLMCompletionDetector, CompletionDetectorProtocol
 from online_dfs_agent.modules.actions.actions_generator import ActionGeneratorProtocol, LLMActionGenerator
-from online_dfs_agent.modules.actions.action_generator_context import ActionGeneratorContext
+from online_dfs_agent.modules.actions.action_generator_context import ActionGenerationContext
 
 class DFSDecisionType(str, Enum):
     DONE_SUCCESS = "done_success"
@@ -123,7 +123,7 @@ class OnlineDFSController:
 
     def next_decision(self, state: GUIState, 
                       completion_context: CompletionContext,
-                      action_generator_context: ActionGeneratorContext
+                      action_generator_context: ActionGenerationContext
                       ) -> DFSDecision:
         """
         Main controller call.
@@ -133,7 +133,6 @@ class OnlineDFSController:
 
         self.state_memory.add(state)        
         self._record_arrival(state)
-
         completion_result = self.completion_detector.detect(completion_context)
 
         if completion_result.is_complete:

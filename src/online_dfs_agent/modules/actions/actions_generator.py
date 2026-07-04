@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
-from online_dfs_agent.modules.actions.gui_action import ActionGenerationContext
+from online_dfs_agent.modules.actions.action_generator_context import ActionGenerationContext
 from online_dfs_agent.modules.actions.gui_action import ActionTypes, GUIAction
 from online_dfs_agent.modules.actions.valid_actions import ValidActions
 from online_dfs_agent.modules.llm.llm_client import (
@@ -82,7 +82,7 @@ class LLMActionGenerator:
 
         response = self.llm_client.chat(
             system_prompt=self._system_prompt(),
-            user_prompt=self._user_prompt(context, all_actions=all_actions),
+            user_prompt=self._user_prompt(context, candidates=all_actions),
             temperature=self.temperature,
             max_tokens=self.max_tokens,
         )
@@ -92,12 +92,7 @@ class LLMActionGenerator:
             candidates=all_actions,
         )
 
-        if kept_actions:
-            return kept_actions
-
-        # Fail open, not fail closed.
-        # If the LLM response is broken, keep the deterministic candidates.
-        return list(candidates)
+        return kept_actions
 
     
     def _system_prompt(self) -> str:
@@ -225,7 +220,7 @@ class LLMActionGenerator:
     def _parse_response_preserve_candidate_order(
         self,
         response: str,
-        actions: tuple[GUIAction, ...],
+        candidates: tuple[GUIAction, ...],
     ) -> list[GUIAction]:
         try:
             data = self._parse_json(response)
@@ -274,7 +269,7 @@ class LLMActionGenerator:
         kept: list[GUIAction] = []
         seen: set[str] = set()
 
-        for action in actions:
+        for action in candidates:
             action_to_keep: GUIAction | None = None
 
             if action.raw in keep_exact_raw:
