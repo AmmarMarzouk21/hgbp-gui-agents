@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from online_dfs_agent.modules.completion.completion_context import CompletionContext
+from online_dfs_agent.modules.llm.llm_client import (
+    LLMClientProtocol,
+    OpenAICompatibleLLMClient,
+)
+
+
+@dataclass(frozen=True)
+class CompletionResult:
+    is_complete: bool
+    confidence: float
+    reason: str
+    completed_substeps: tuple[str, ...] = field(default_factory=tuple)
+    missing_requirements: tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def is_goal(self) -> bool:
+        return self.is_complete
+
+
+class CompletionDetectorProtocol(Protocol):
+    def detect(self, context: CompletionContext) -> CompletionResult:
+        ...
+
+
+@dataclass
+class MockCompletionDetector:
+    """
+    Temporary detector for testing DFS without LLM.
+    """
+
+    always_complete: bool = False
+
+    def detect(self, context: CompletionContext) -> CompletionResult:
+        return CompletionResult(
+            is_complete=self.always_complete,
+            confidence=1.0,
+            reason="mock completion detector",
+        )
+
+
+@dataclass
+class LLMCompletionDetector:
+    """
+    LLM-based task completion detector.
+
+    It judges whether the current GUI state satisfies the original task.
+    It should be conservative:
+        - complete only when the task is clearly done
+        - incomplete when unsure
+    """
+
+    llm_client: LLMClientProtocol = field(default_factory=OpenAICompatibleLLMClient)
+    temperature: float = 0.0
+    max_tokens: int = 512
+
+    max_current_observation_chars: int = 4000
+    max_history_actions: int = 10
+    max_history_observations: int = 3
+
+    def detect(self, context: CompletionContext) -> CompletionResult:
+        response = self.llm_client.chat(
+            system_prompt=self._system_prompt(),
+            user_prompt=self._user_prompt(context),
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+        )
+
+        return self._parse_response(response)
+
+    def _system_prompt(self) -> str:
+        return (
+            "You are the completion detector of a WebArena GUI agent. "
+            "Your job is to decide whether the user's task is already completed. "
+            "Be conservative: only return complete=true if the task is clearly satisfied. "
+            "If the current state is a login page, intermediate form, error page, search results page, "
+            "or anything that still requires action, return complete=false. "
+            "Return JSON only."
+        )
+
+    def _user_prompt(self, context: CompletionContext) -> str:
+        current_observation = context.current_state.observation_text[
+            -self.max_current_observation_chars :
+        ]
+
+        return f"""
+        Task:
+        {context.task_instruction}
+
+        High-level plan:
+        {context.plan_text()}
+
+        Recent actions:
+        {context.recent_action_text(max_actions=self.max_history_actions)}
+
+        Recent observations:
+        {context.recent_observation_text(
+            max_observations=self.max_history_observations
+        )}
+
+        Current URL:
+        {context.current_state.url}
+
+        Current page title:
+        {context.current_state.title}
+
+        Current observation:
+        {current_observation}
+
+        Decide whether the task is completed.
+
+        Return JSON only using this exact schema:
+        {{
+        "is_complete": true,
+        "confidence": 0.0,
+        "reason": "short reason",
+        "completed_substeps": ["substep that appears completed"],
+        "missing_requirements": ["what is still missing"]
+        }}
+
+        Rules:
+        - Use true only if the task is clearly completed.
+        - Use false if more GUI actions are likely needed.
+        - Use false if the page only shows progress toward the task.
+        - Use false if you are unsure.
+        - confidence must be between 0 and 1.
+        - No markdown.
+        - No explanation outside JSON.
+        """.strip()
+
+    def _parse_response(self, response: str) -> CompletionResult:
+        data = self._parse_json(response)
+
+        is_complete = bool(data.get("is_complete", False))
+        confidence = self._parse_confidence(data.get("confidence", 0.0))
+        reason = str(data.get("reason", "")).strip()
+
+        completed_substeps = self._parse_string_list(
+            data.get("completed_substeps", [])
+        )
+        missing_requirements = self._parse_string_list(
+            data.get("missing_requirements", [])
+        )
+
+        return CompletionResult(
+            is_complete=is_complete,
+            confidence=confidence,
+            reason=reason,
+            completed_substeps=tuple(completed_substeps),
+            missing_requirements=tuple(missing_requirements),
+        )
+
+    def _parse_json(self, text: str) -> dict:
+        text = text.strip()
+
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+
+            if not match:
+                raise ValueError(f"Could not parse completion JSON response: {text}")
+
+            parsed = json.loads(match.group(0))
+
+        if not isinstance(parsed, dict):
+            raise ValueError(f"Completion response must be a JSON object: {text}")
+
+        return parsed
+
+    def _parse_confidence(self, value: object) -> float:
+        try:
+            confidence = float(value)
+        except (TypeError, ValueError):
+            return 0.0
+
+        return max(0.0, min(1.0, confidence))
+
+    def _parse_string_list(self, value: object) -> list[str]:
+        if not isinstance(value, list):
+            return []
+
+        result: list[str] = []
+
+        for item in value:
+            if not isinstance(item, str):
+                continue
+
+            item = item.strip()
+
+            if item:
+                result.append(item)
+
+        return result

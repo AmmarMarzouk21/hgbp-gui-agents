@@ -1,11 +1,47 @@
 from __future__ import annotations
 
 import re
+from enum import IntEnum
 from dataclasses import dataclass
 
-from browser_env.actions import Action, ActionTypes, create_id_based_action
+from browser_env.actions import Action, create_id_based_action
 
 
+class ActionTypes(IntEnum):
+    """Valid action types for browser env."""
+
+    NONE = 0
+    # mouse wheel and keyboard, universal across all action spaces
+    SCROLL = 1
+    KEY_PRESS = 2
+
+    # low level mouse and keyboard actions
+    MOUSE_CLICK = 3
+    KEYBOARD_TYPE = 4
+    MOUSE_HOVER = 5
+
+    # mid level mouse and keyboard actions
+    CLICK = 6
+    TYPE = 7
+    HOVER = 8
+
+    # page level actions, universal across all action spaces
+    PAGE_FOCUS = 9
+    NEW_TAB = 10
+    GO_BACK = 11
+    GO_FORWARD = 12
+    GOTO_URL = 13
+    PAGE_CLOSE = 14
+
+    # high-leval actions that playwright support
+    CHECK = 15
+    SELECT_OPTION = 16
+
+    STOP = 17
+
+    def __str__(self) -> str:
+        return f"ACTION_TYPES.{self.name}"
+    
 @dataclass(frozen=True)
 class GUIAction:
     raw: str

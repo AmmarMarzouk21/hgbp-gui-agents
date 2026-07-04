@@ -6,7 +6,10 @@ from typing import Protocol
 
 from online_dfs_agent.modules.actions.gui_action import GUIAction
 from online_dfs_agent.modules.state.gui_state import GUIState
-from online_dfs_agent.modules.state.state_memory import StateMemory
+from online_dfs_agent.modules.memory.state_memory import StateMemory
+from online_dfs_agent.modules.memory.failure_memory import FailureMemory
+from online_dfs_agent.modules.completion.completion_context import CompletionContext
+from online_dfs_agent.modules.completion.completion_detector import LLMCompletionDetector, CompletionDetectorProtocol
 
 class DFSDecisionType(str, Enum):
     DONE_SUCCESS = "done_success"
@@ -66,26 +69,11 @@ class DFSDecision:
         return self.decision_type == DFSDecisionType.BACKTRACK
 
 
-class CompletionDetectorProtocol(Protocol):
-    def is_goal(self, state: GUIState) -> bool:
-        ...
-
 
 class ActionGeneratorProtocol(Protocol):
     def get_available_actions(self, state: GUIState) -> list[GUIAction | str]:
         ...
 
-
-class MockCompletionDetector:
-    """
-    Temporary placeholder.
-
-    Later replace this with:
-        online_dfs_agent.modules.completion.completion_detector
-    """
-
-    def is_goal(self, state: GUIState) -> bool:
-        return False
 
 
 class MockActionGenerator:
@@ -116,7 +104,7 @@ class OnlineDFSController:
     """
 
     completion_detector: CompletionDetectorProtocol = field(
-        default_factory=MockCompletionDetector
+        default_factory=LLMCompletionDetector
     )
     action_generator: ActionGeneratorProtocol = field(
         default_factory=MockActionGenerator
@@ -130,6 +118,8 @@ class OnlineDFSController:
 
     previous_state_id: str | None = None
     previous_action: GUIAction | None = None
+    
+    failure_memory: FailureMemory = field(default_factory=FailureMemory)
 
     step_count: int = 0
     backtrack_count: int = 0
@@ -142,11 +132,15 @@ class OnlineDFSController:
 
         self.previous_state_id = None
         self.previous_action = None
+        
+        self.failure_memory.reset()
 
         self.step_count = 0
         self.backtrack_count = 0
 
-    def next_decision(self, state: GUIState) -> DFSDecision:
+    def next_decision(self, state: GUIState, 
+                      completion_context: CompletionContext,
+                      ) -> DFSDecision:
         """
         Main controller call.
 
@@ -156,8 +150,13 @@ class OnlineDFSController:
         self.state_memory.add(state)        
         self._record_arrival(state)
 
-        if self.completion_detector.is_goal(state):
-            return self._done_success(state, "goal state reached")
+        completion_result = self.completion_detector.detect(completion_context)
+
+        if completion_result.is_complete:
+            return self._done_success(
+                state,
+                f"goal state reached: {completion_result.reason}",
+            )
 
         if state.state_id not in self.untried:
             available_actions = self.action_generator.get_available_actions(state)
@@ -189,6 +188,15 @@ class OnlineDFSController:
         target_state = self._pop_backtrack_target(state.state_id)
 
         if target_state is not None:
+            self.failure_memory.add_failed_path(
+                source_state_id=state.state_id,
+                target_state_id=target_state.state_id,
+                path_actions=state.path_actions,
+                reason=f"state exhausted, backtrack to {target_state.state_id}",
+                step_count=self.step_count,
+                backtrack_count=self.backtrack_count,
+            )
+            
             self._clear_pending_transition()
             self.backtrack_count += 1
 
@@ -199,6 +207,16 @@ class OnlineDFSController:
                 reason=f"state exhausted, backtrack to {target_state.state_id}",
             )
 
+
+        self.failure_memory.add_failed_path(
+            source_state_id=state.state_id,
+            target_state_id=None,
+            path_actions=state.path_actions,
+            reason="state exhausted and no backtracking target remains",
+            step_count=self.step_count,
+            backtrack_count=self.backtrack_count,
+        )
+                
         return self._done_failure(
             state=state,
             reason="state exhausted and no backtracking target remains",
