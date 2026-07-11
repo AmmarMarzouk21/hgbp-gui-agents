@@ -34,11 +34,25 @@ class StateObserver:
         info: dict[str, Any] | None = None,
         path_actions: list[GUIAction] | tuple[GUIAction, ...] | None = None,
     ) -> GUIState:
-        observation_text = self._extract_observation_text(observation)
-        canonical_text = self._canonicalize_observation_text(observation_text)
+        raw_observation_text = self._extract_observation_text(
+            observation
+        )
+
+        (
+            observation_text,
+            browser_id_by_agent_id,
+        ) = self._replace_browser_ids_with_agent_ids(
+            raw_observation_text
+        )
+
+        canonical_text = self._canonicalize_observation_text(
+            observation_text
+        )
 
         url = self._extract_url(info)
         title = self._extract_title(observation_text)
+
+        # These now parse deterministic agent IDs.
         elements = self._parse_elements(observation_text)
         element_ids = self._extract_element_ids(observation_text)
 
@@ -46,7 +60,7 @@ class StateObserver:
             canonical_text=canonical_text,
             url=url,
         )
-        
+
         path_actions_tuple = tuple(path_actions or ())
 
         return GUIState(
@@ -57,6 +71,7 @@ class StateObserver:
             title=title,
             element_ids=element_ids,
             elements=elements,
+            browser_id_by_agent_id=browser_id_by_agent_id,
             path_actions=path_actions_tuple,
             depth=len(path_actions_tuple),
             raw_observation=observation,
@@ -118,10 +133,10 @@ class StateObserver:
             line = re.sub(r"\s+", " ", line)
 
             if self.strip_focus_flags:
-                line = re.sub(r"\s*focused:\s*(True|False)", "", line)
+                line = re.sub(r"\s*focused:\s*(True|False)", "", line) #TODO: is this correct? should we ignore focus for state
 
             if self.strip_element_ids_from_state_id:
-                line = re.sub(r"^\[(\d+)\]\s*", "[ID] ", line)
+                line = re.sub(r"^\[(\d+)\]\s*", "[ID] ", line) #TODO: is this correct? should we ignore element ids for state
 
             lines.append(line)
 
@@ -213,3 +228,53 @@ class StateObserver:
             elements[element_id].children_ids = tuple(child_ids)
 
         return elements
+    
+    
+    def _replace_browser_ids_with_agent_ids(
+        self,
+        text: str,
+    ) -> tuple[str, dict[int, int]]:
+        """
+        Replace temporary Chromium IDs with deterministic agent IDs.
+
+        Agent IDs are assigned according to accessibility-tree order:
+
+            first element  -> agent ID 1
+            second element -> agent ID 2
+            ...
+
+        Returns:
+            normalized observation text
+            mapping: agent ID -> current Chromium ID
+        """
+        normalized_lines: list[str] = []
+        browser_id_by_agent_id: dict[int, int] = {}
+
+        next_agent_id = 1
+
+        for line in text.splitlines():
+            match = re.match(
+                r"^(\s*)\[(\d+)\](.*)$",
+                line,
+            )
+
+            if not match:
+                normalized_lines.append(line)
+                continue
+
+            indent, browser_id_text, remainder = match.groups()
+
+            browser_id = int(browser_id_text)
+            agent_id = next_agent_id
+            next_agent_id += 1
+
+            browser_id_by_agent_id[agent_id] = browser_id
+
+            normalized_lines.append(
+                f"{indent}[{agent_id}]{remainder}"
+            )
+
+        return (
+            "\n".join(normalized_lines),
+            browser_id_by_agent_id,
+        )

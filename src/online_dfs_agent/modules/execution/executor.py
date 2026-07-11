@@ -10,7 +10,7 @@ from online_dfs_agent.modules.controller.dfs_controller import DFSDecision, DFSD
 from online_dfs_agent.modules.memory.episode_trace import EpisodeTrace
 from online_dfs_agent.modules.state.gui_state import GUIState
 from online_dfs_agent.modules.state.state_observer import StateObserver
-
+from online_dfs_agent.modules.actions.action_binder import bind_action_to_browser
 
 class ExecutionMode(str, Enum):
     RESET = "reset"
@@ -112,13 +112,39 @@ class Executor:
 
         return self._no_op(decision)
 
-    def _execute_explore(self, decision: DFSDecision) -> ExecutionResult:
-        print("Executor: Executing EXPLORE action:", decision.action.to_raw())
-        action = decision.action
+    def _execute_explore(
+        self,
+        decision: DFSDecision,
+    ) -> ExecutionResult:
+        if decision.action is None:
+            raise ValueError(
+                "EXPLORE decision must contain an action"
+            )
 
-        step_result = self.adapter.execute_action(action.to_raw())
+        agent_action = decision.action
 
-        path_actions = decision.state.path_actions + (action,)
+        browser_action = bind_action_to_browser(
+            action=agent_action,
+            state=decision.state,
+        )
+
+        print(
+            "Executor: Agent action:",
+            agent_action.to_raw(),
+        )
+        print(
+            "Executor: Browser action:",
+            browser_action.to_raw(),
+        )
+
+        step_result = self.adapter.execute_action(
+            browser_action.to_raw()
+        )
+
+        # Store the stable agent action, not the temporary browser action.
+        path_actions = (
+            decision.state.path_actions + (agent_action,)
+        )
 
         new_state = self.state_observer.to_state(
             observation=step_result.observation,
@@ -127,7 +153,7 @@ class Executor:
         )
 
         self._record_episode_step(
-            action=action,
+            action=agent_action,
             step_result=step_result,
         )
 
@@ -135,7 +161,7 @@ class Executor:
             mode=ExecutionMode.EXPLORE,
             decision=decision,
             state=new_state,
-            executed_actions=(action,),
+            executed_actions=(agent_action,),
             step_results=(step_result,),
             observation=step_result.observation,
             info=step_result.info,
@@ -144,52 +170,91 @@ class Executor:
             truncated=step_result.truncated,
         )
 
-    def _execute_backtrack(self, decision: DFSDecision) -> ExecutionResult:
-        print("Executor: Executing BACKTRACK to target state id:", decision.target_state.state_id)
+    def _execute_backtrack(
+        self,
+        decision: DFSDecision,
+    ) -> ExecutionResult:
+        if decision.target_state is None:
+            raise ValueError(
+                "BACKTRACK decision must contain a target state"
+            )
+
+        print(
+            "Executor: Executing BACKTRACK to target state id:",
+            decision.target_state.state_id,
+        )
+
         target_state = decision.target_state
 
-        initial_observation = self.adapter.reset(self.task_config_path)
+        initial_observation = self.adapter.reset(
+            self.task_config_path
+        )
 
-        if self.episode_trace is not None and self.reset_trace_on_backtrack:
+        if (
+            self.episode_trace is not None
+            and self.reset_trace_on_backtrack
+        ):
             self.episode_trace.reset()
-            self.episode_trace.add_initial_observation(initial_observation)
+            self.episode_trace.add_initial_observation(
+                initial_observation
+            )
+
+        current_state = self.state_observer.to_state(
+            observation=initial_observation,
+            info=self.adapter.last_info,
+            path_actions=(),
+        )
 
         replay_actions: list[GUIAction] = []
         step_results: list[StepResult] = []
 
-        for action in target_state.path_actions:
-            step_result = self.adapter.execute_action(action.to_raw())
+        for agent_action in target_state.path_actions:
+            browser_action = bind_action_to_browser(
+                action=agent_action,
+                state=current_state,
+            )
 
-            replay_actions.append(action)
+            print(
+                "Executor: Replay agent action:",
+                agent_action.to_raw(),
+            )
+            print(
+                "Executor: Replay browser action:",
+                browser_action.to_raw(),
+            )
+
+            step_result = self.adapter.execute_action(
+                browser_action.to_raw()
+            )
+
+            replay_actions.append(agent_action)
             step_results.append(step_result)
 
+            current_state = self.state_observer.to_state(
+                observation=step_result.observation,
+                info=step_result.info,
+                path_actions=tuple(replay_actions),
+            )
+
             self._record_episode_step(
-                action=action,
+                action=agent_action,
                 step_result=step_result,
             )
 
-            if self.stop_replay_if_env_done and step_result.done:
+            if (
+                self.stop_replay_if_env_done
+                and step_result.done
+            ):
                 break
-
-        final_observation = self.adapter.observe()
-        final_info = self.adapter.last_info
-
-        replayed_path = tuple(replay_actions)
-
-        final_state = self.state_observer.to_state(
-            observation=final_observation,
-            info=final_info,
-            path_actions=replayed_path,
-        )
 
         return ExecutionResult(
             mode=ExecutionMode.BACKTRACK_REPLAY,
             decision=decision,
-            state=final_state,
-            executed_actions=replayed_path,
+            state=current_state,
+            executed_actions=tuple(replay_actions),
             step_results=tuple(step_results),
-            observation=final_observation,
-            info=final_info,
+            observation=current_state.raw_observation,
+            info=current_state.metadata,
             reward=self.adapter.last_reward,
             terminated=self.adapter.terminated,
             truncated=self.adapter.truncated,

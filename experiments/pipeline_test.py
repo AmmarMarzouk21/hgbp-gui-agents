@@ -35,7 +35,7 @@ TASK_INSTRUCTION = (
     "The task is complete when the admin dashboard or authenticated admin area is visible."
 )
 
-MAX_DFS_DECISIONS = 8
+MAX_DFS_DECISIONS = 20
 
 
 def make_env() -> ScriptBrowserEnv:
