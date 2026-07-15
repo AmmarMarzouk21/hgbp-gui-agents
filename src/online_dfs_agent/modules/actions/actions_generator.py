@@ -151,34 +151,7 @@ class LLMActionGenerator:
         Candidate actions:
         {self._format_candidate_actions(candidates, context.current_state)}
 
-        Return JSON only using this exact schema.
-
-        {{
-        "keep_candidate_indices": [],
-        "type_rewrites": {{}},
-        "filtered_out_indices": []
-        }}
-
-        Meaning:
-        - keep_candidate_indices: list of candidate numbers to keep.
-        - type_rewrites: object mapping candidate number to rewritten type action.
-        - filtered_out_indices: list of candidate numbers removed.
-
-        Rules:
-        - Candidate numbers must come only from the Candidate actions list.
-        - Do not invent new candidate numbers.
-        - Do not copy candidate numbers from this instruction.
-        - Do not return raw actions inside keep_candidate_indices.
-        - For click actions, only include the candidate number.
-        - For type actions, include the candidate number in keep_candidate_indices and put the rewritten action in type_rewrites.
-        - Type rewrite format must be: type [element_id] [text] [0 or 1].
-        - Use enter flag [0] for normal form fields.
-        - Do not use enter flag [1] unless the task explicitly requires pressing Enter.
-        - Do not type into a field that already contains the required value.
-        - Keep every action that is mildly plausible.
-        - Remove only actions that clearly make no sense.
-        - No markdown.
-        - No explanation outside JSON.
+        {ACTIONS_PROMPT}
         """.strip()
 
     def _format_candidate_actions(
@@ -189,10 +162,12 @@ class LLMActionGenerator:
         lines: list[str] = []
 
         for index, action in enumerate(candidates, start=1):
+            candidate_id = self._candidate_id(index)
             element = self._element_for_action(action, state)
 
             lines.append(
-                f"{index}. raw={action.to_raw()} | "
+                f"{candidate_id} | "
+                f"raw={action.to_raw()} | "
                 f"action_type={action.action_type.name} | "
                 f"{self._format_element(element, state)}"
             )
@@ -225,60 +200,81 @@ class LLMActionGenerator:
         return "\n".join(lines)
 
     def _parse_response_preserve_candidate_order(
-    self,
-    response: str,
-    candidates: tuple[GUIAction, ...],
+        self,
+        response: str,
+        candidates: tuple[GUIAction, ...],
     ) -> list[GUIAction]:
         try:
             data = self._parse_json(response)
         except ValueError:
             return []
 
-        raw_keep_indices = data.get("keep_candidate_indices", [])
+        raw_keep_ids = data.get("keep_candidate_ids", [])
         raw_type_rewrites = data.get("type_rewrites", {})
 
-        if not isinstance(raw_keep_indices, list):
+        if not isinstance(raw_keep_ids, list):
             return []
 
         if not isinstance(raw_type_rewrites, dict):
             raw_type_rewrites = {}
 
-        keep_indices: set[int] = set()
+        candidate_by_id: dict[str, GUIAction] = {
+            self._candidate_id(index): candidate
+            for index, candidate in enumerate(candidates, start=1)
+        }
 
-        for item in raw_keep_indices:
-            try:
-                index = int(item)
-            except (TypeError, ValueError):
+        keep_ids: set[str] = set()
+
+        for item in raw_keep_ids:
+            if not isinstance(item, str):
                 continue
 
-            if 1 <= index <= len(candidates):
-                keep_indices.add(index)
+            candidate_id = item.strip().upper()
 
-        type_rewrites: dict[int, GUIAction] = {}
+            if candidate_id in candidate_by_id:
+                keep_ids.add(candidate_id)
+            else:
+                print(
+                    "Invalid candidate ID returned by LLM:",
+                    item,
+                )
 
-        for raw_index, raw_action in raw_type_rewrites.items():
-            try:
-                index = int(raw_index)
-            except (TypeError, ValueError):
-                print(f"Invalid type rewrite index: {raw_index}")
+        type_rewrites: dict[str, GUIAction] = {}
+
+        for raw_candidate_id, raw_action in raw_type_rewrites.items():
+            if not isinstance(raw_candidate_id, str):
                 continue
 
-            if not (1 <= index <= len(candidates)):
+            candidate_id = raw_candidate_id.strip().upper()
+
+            candidate = candidate_by_id.get(candidate_id)
+
+            if candidate is None:
+                print(
+                    "Invalid type rewrite candidate ID:",
+                    raw_candidate_id,
+                )
                 continue
 
             if not isinstance(raw_action, str):
                 continue
 
-            candidate = candidates[index - 1]
-
             if candidate.action_type != ActionTypes.TYPE:
-                print(f"Invalid type rewrite action: {raw_action}")
+                print(
+                    "Type rewrite was provided for a non-type candidate:",
+                    candidate_id,
+                )
                 continue
 
-            rewritten_action = self._parse_type_rewrite(raw_action)
+            rewritten_action = self._parse_type_rewrite(
+                raw_action
+            )
 
             if rewritten_action is None:
-                print(f"Failed to parse type rewrite action: {raw_action}")
+                print(
+                    "Failed to parse type rewrite action:",
+                    raw_action,
+                )
                 continue
 
             if rewritten_action.action_type != ActionTypes.TYPE:
@@ -290,24 +286,35 @@ class LLMActionGenerator:
             if len(rewritten_action.text) > TYPING_MAX_LENGTH:
                 continue
 
-            # The rewrite must still target the same type candidate.
-            # It may only replace dummy text, not change the field.
-            if self._type_action_key(candidate) != self._type_action_key(rewritten_action):
+            if (
+                self._type_action_key(candidate)
+                != self._type_action_key(rewritten_action)
+            ):
+                print(
+                    "Type rewrite changed the target element:",
+                    candidate_id,
+                )
                 continue
 
-            type_rewrites[index] = rewritten_action
+            type_rewrites[candidate_id] = rewritten_action
 
         kept: list[GUIAction] = []
 
         for index, candidate in enumerate(candidates, start=1):
-            if index not in keep_indices:
+            candidate_id = self._candidate_id(index)
+
+            if candidate_id not in keep_ids:
                 continue
 
             if candidate.action_type == ActionTypes.TYPE:
-                if index not in type_rewrites:
+                rewritten_action = type_rewrites.get(
+                    candidate_id
+                )
+
+                if rewritten_action is None:
                     continue
 
-                kept.append(type_rewrites[index])
+                kept.append(rewritten_action)
                 continue
 
             kept.append(candidate)
@@ -454,3 +461,44 @@ class LLMActionGenerator:
             f"children_ids={element.children_ids}; "
             f"children={children_text}"
         )
+
+    
+    @staticmethod
+    def _candidate_id(index: int) -> str:
+        return f"A{index:04d}"
+    
+    
+
+ACTIONS_PROMPT = """
+
+Return JSON only using this exact schema.
+
+{{
+"keep_candidate_ids": [],
+"type_rewrites": {{}},
+}}
+
+Meaning:
+- keep_candidate_ids: opaque candidate IDs to keep, such as "A0009".
+- type_rewrites: object mapping candidate IDs to rewritten type actions.
+
+Rules:
+- Candidate IDs must come exactly from the Candidate actions list.
+- Candidate IDs have the format A0001, A0002, A0003, and so on.
+- Never return accessibility element IDs such as 11, 37, or [11].
+- Never return numeric positions.
+- Return only opaque candidate IDs such as "A0009".
+- For click actions, include only the candidate ID.
+- For type actions, include the candidate ID in keep_candidate_ids and
+map that same candidate ID to the rewritten action in type_rewrites.
+- Type rewrite format must be: type [element_id] [text] [0 or 1].
+- Use enter flag [0] for normal form fields.
+- Do not use enter flag [1] unless the task explicitly requires pressing Enter.
+- Do not type into a field that already contains the required value.
+- Keep only actions that could be related to the task or subtasks.
+- Remove actions that are clearly not related to the task or subtasks.
+- Remove actions that clearly make no sense.
+- No markdown.
+- No explanation outside JSON.
+        
+"""

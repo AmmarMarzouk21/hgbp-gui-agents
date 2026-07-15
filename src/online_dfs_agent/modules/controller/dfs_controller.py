@@ -46,7 +46,8 @@ class DFSDecision:
 
     action: GUIAction | None = None
     target_state: GUIState | None = None
-
+    final_answer: str | None = None
+    
     @property
     def is_done(self) -> bool:
         return self.decision_type in {
@@ -143,8 +144,12 @@ class OnlineDFSController:
 
         if completion_result.is_complete:
             return self._done_success(
-                state,
-                f"goal state reached: {completion_result.reason}",
+                state=state,
+                reason=(
+                    "goal state reached: "
+                    f"{completion_result.reason}"
+                ),
+                final_answer=completion_result.final_answer,
             )
 
         if state.state_id not in self.untried:
@@ -327,13 +332,19 @@ class OnlineDFSController:
         self.previous_state_id = None
         self.previous_action = None
 
-    def _done_success(self, state: GUIState, reason: str) -> DFSDecision:
+    def _done_success(
+        self,
+        state: GUIState,
+        reason: str,
+        final_answer: str | None = None,
+    ) -> DFSDecision:
         self._clear_pending_transition()
 
         return DFSDecision(
             decision_type=DFSDecisionType.DONE_SUCCESS,
             state=state,
             reason=reason,
+            final_answer=final_answer,
         )
 
     def _done_failure(self, state: GUIState, reason: str) -> DFSDecision:

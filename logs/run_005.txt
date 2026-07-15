@@ -1,0 +1,614 @@
+(webarena) ammar@DESKTOP-57N57IJ:~/projects/hgbp-gui-agents$ python experiments/pipeline_test.py
+/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/beartype/_util/hint/pep/utilpeptest.py:345: BeartypeDecorHintPep585DeprecationWarning: PEP 484 type hint typing.Mapping[str, gymnasium.spaces.space.Space[typing.Any]] deprecated by PEP 585 scheduled for removal in the first Python version released after October 5th, 2025. To resolve this, import this hint from "beartype.typing" rather than "typing". See this discussion for further details and alternatives:
+    https://github.com/beartype/beartype#pep-585-deprecations
+  warn(
+Starting full pipeline test...
+Calling LLM Planner to generate high-level plan...
+Generated Plan:
+1. Enter the Magento Admin login URL
+2. Input the admin username
+3. Input the admin password
+4. Submit the login form
+5. Wait for the admin dashboard to load
+6. Verify the authenticated admin area is visible
+====================================================================================================
+
+--- DFS Decision 1 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[1] RootWebArea 'Magento Admin' focused: True
+        [14] HeaderAsNonLandmark ''
+                [16] link 'Magento Admin Panel'
+                        [19] img 'Magento Admin Panel'
+        [7] group 'Welcome, please sign in'
+                [35] StaticText 'Username'
+                [10] textbox 'Username *' focused: True required: False
+                [40] StaticText 'Password'
+                [13] textbox 'Password *' required: False
+                [25] LayoutTable ''
+                        [32] button 'Sign in'
+                        [33] link 'Forgot your password?'
+        [15] FooterAsNonLandmark ''
+                [18] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 0
+Controller: Current unbacktracked length: 0
+Controller: Current known transitions: 0
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.9, reason='Login form is visible but no credentials have been entered or submitted', completed_substeps=(), missing_requirements=('Enter username admin', 'Enter password admin1234', 'Submit the login form'))
+Controller: New state id:  5596dcae6f7e5647
+Controller: Calling action generator...
+LLMActionGenerator: Found 9 candidate actions.
+LLMActionGenerator: Candidate actions: ['click [16]', 'click [19]', 'click [10]', 'type [10] [dummy] [0]', 'click [13]', 'type [13] [dummy] [0]', 'click [32]', 'click [33]', 'stop [done]']
+LLMActionGenerator response: {
+    "keep_candidate_indices": [3, 4, 5, 6, 7],
+    "type_rewrites": {
+        "4": "type [10] admin [0]",
+        "6": "type [13] admin1234 [0]"
+    },
+    "filtered_out_indices": [1, 2, 8, 9]
+}
+LLMActionGenerator kept: ['click [10]', 'type [10] [admin] [0]', 'click [13]', 'type [13] [admin1234] [0]', 'click [32]']
+Controller: generated 5 filtered actions.
+Controller: Available actions: ['click [10]', 'type [10] [admin] [0]', 'click [13]', 'type [13] [admin1234] [0]', 'click [32]']
+Controller: Preparing untried actions for state id: 5596dcae6f7e5647
+Controller: Prepared 5 untried actions for state id: 5596dcae6f7e5647
+Controller: Untried actions available for state id: 5596dcae6f7e5647
+Controller: Chosen action: click [10]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: click [10]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: click [10]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 2 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[1] RootWebArea 'Magento Admin' focused: True
+        [14] HeaderAsNonLandmark ''
+                [16] link 'Magento Admin Panel'
+                        [19] img 'Magento Admin Panel'
+        [7] group 'Welcome, please sign in'
+                [35] StaticText 'Username'
+                [10] textbox 'Username *' focused: True required: False
+                [40] StaticText 'Password'
+                [13] textbox 'Password *' required: False
+                [25] LayoutTable ''
+                        [32] button 'Sign in'
+                        [33] link 'Forgot your password?'
+        [15] FooterAsNonLandmark ''
+                [18] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 4
+Controller: Current unbacktracked length: 0
+Controller: Current known transitions: 0
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.3, reason='Login form is still visible and no authentication success is indicated', completed_substeps=(), missing_requirements=('Enter username admin', 'Enter password admin1234', 'Submit the login form'))
+Controller: Untried actions available for state id: 5596dcae6f7e5647
+Controller: Chosen action: type [10] [admin] [0]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: type [10] [admin] [0]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: type [10] [admin] [0]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 3 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[1] RootWebArea 'Magento Admin' focused: True
+        [14] HeaderAsNonLandmark ''
+                [16] link 'Magento Admin Panel'
+                        [19] img 'Magento Admin Panel'
+        [7] group 'Welcome, please sign in'
+                [35] StaticText 'Username'
+                [10] textbox 'Username *' focused: True required: False
+                        [47] StaticText 'admin'
+                [40] StaticText 'Password'
+                [13] textbox 'Password *' required: False
+                [25] LayoutTable ''
+                        [32] button 'Sign in'
+                        [33] link 'Forgot your password?'
+        [15] FooterAsNonLandmark ''
+                [18] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 0
+Controller: Current unbacktracked length: 0
+Controller: Current known transitions: 1
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.3, reason='Username is entered but password is still missing and login has not been submitted', completed_substeps=('enter username',), missing_requirements=('enter password', 'submit login form'))
+Controller: New state id:  3187a0f450daa6b4
+Controller: Calling action generator...
+LLMActionGenerator: Found 8 candidate actions.
+LLMActionGenerator: Candidate actions: ['click [16]', 'click [19]', 'click [10]', 'click [13]', 'type [13] [dummy] [0]', 'click [32]', 'click [33]', 'stop [done]']
+LLMActionGenerator response: {
+    "keep_candidate_indices": [5, 6, 3, 1, 2],
+    "type_rewrites": {
+        "5": "type [13] admin1234 [0]"
+    },
+    "filtered_out_indices": [0, 4, 7]
+}
+LLMActionGenerator kept: ['click [16]', 'click [19]', 'click [10]', 'type [13] [admin1234] [0]', 'click [32]']
+Controller: generated 5 filtered actions.
+Controller: Available actions: ['click [16]', 'click [19]', 'click [10]', 'type [13] [admin1234] [0]', 'click [32]']
+Controller: Preparing untried actions for state id: 3187a0f450daa6b4
+Controller: Prepared 5 untried actions for state id: 3187a0f450daa6b4
+Controller: Untried actions available for state id: 3187a0f450daa6b4
+Controller: Chosen action: click [16]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: click [16]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: click [16]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 4 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[49] RootWebArea 'Magento Admin' focused: True
+        [62] HeaderAsNonLandmark ''
+                [64] link 'Magento Admin Panel'
+                        [67] img 'Magento Admin Panel'
+        [55] group 'Welcome, please sign in'
+                [83] StaticText 'Username'
+                [58] textbox 'Username *' focused: True required: False
+                [88] StaticText 'Password'
+                [61] textbox 'Password *' required: False
+                [73] LayoutTable ''
+                        [80] button 'Sign in'
+                        [81] link 'Forgot your password?'
+        [63] FooterAsNonLandmark ''
+                [66] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 0
+Controller: Current unbacktracked length: 0
+Controller: Current known transitions: 2
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.3, reason='Login form is still visible and password field is empty', completed_substeps=('enter username',), missing_requirements=('input password', 'submit login form'))
+Controller: New state id:  fed7829f44d1657c
+Controller: Calling action generator...
+LLMActionGenerator: Found 9 candidate actions.
+LLMActionGenerator: Candidate actions: ['click [64]', 'click [67]', 'click [58]', 'type [58] [dummy] [0]', 'click [61]', 'type [61] [dummy] [0]', 'click [80]', 'click [81]', 'stop [done]']
+LLMActionGenerator response: {
+    "keep_candidate_indices": [2, 4, 7],
+    "type_rewrites": {
+        "4": "type [58] [admin] [0]",
+        "6": "type [61] [admin1234] [0]"
+    },
+    "filtered_out_indices": [1, 3, 5, 8, 9]
+}
+LLMActionGenerator kept: ['click [67]', 'type [58] [admin] [0]', 'click [80]']
+Controller: generated 3 filtered actions.
+Controller: Available actions: ['click [67]', 'type [58] [admin] [0]', 'click [80]']
+Controller: Preparing untried actions for state id: fed7829f44d1657c
+Controller: Prepared 3 untried actions for state id: fed7829f44d1657c
+Controller: Untried actions available for state id: fed7829f44d1657c
+Controller: Chosen action: click [67]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: click [67]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: click [67]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 5 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[95] RootWebArea 'Magento Admin' focused: True
+        [108] HeaderAsNonLandmark ''
+                [110] link 'Magento Admin Panel'
+                        [113] img 'Magento Admin Panel'
+        [101] group 'Welcome, please sign in'
+                [129] StaticText 'Username'
+                [104] textbox 'Username *' focused: True required: False
+                [134] StaticText 'Password'
+                [107] textbox 'Password *' required: False
+                [119] LayoutTable ''
+                        [126] button 'Sign in'
+                        [127] link 'Forgot your password?'
+        [109] FooterAsNonLandmark ''
+                [112] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 2
+Controller: Current unbacktracked length: 1
+Controller: Current known transitions: 3
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.7, reason='Login form is still visible and user credentials not yet submitted', completed_substeps=('enter username',), missing_requirements=('input password', 'submit login form', 'verify admin dashboard'))
+Controller: Untried actions available for state id: fed7829f44d1657c
+Controller: Chosen action: type [58] [admin] [0]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: type [58] [admin] [0]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: type [58] [admin] [0]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 6 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[95] RootWebArea 'Magento Admin' focused: True
+        [108] HeaderAsNonLandmark ''
+                [110] link 'Magento Admin Panel'
+                        [113] img 'Magento Admin Panel'
+        [101] group 'Welcome, please sign in'
+                [129] StaticText 'Username'
+                [104] textbox 'Username *' focused: True required: False
+                [134] StaticText 'Password'
+                [107] textbox 'Password *' required: False
+                [119] LayoutTable ''
+                        [126] button 'Sign in'
+                        [127] link 'Forgot your password?'
+        [109] FooterAsNonLandmark ''
+                [112] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 1
+Controller: Current unbacktracked length: 1
+Controller: Current known transitions: 4
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.3, reason='Login form is still visible and no authentication success or dashboard is shown', completed_substeps=('enter username', 'enter password'), missing_requirements=('submit login form', 'verify admin dashboard loaded'))
+Controller: Untried actions available for state id: fed7829f44d1657c
+Controller: Chosen action: click [80]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: click [80]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: click [80]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 7 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[95] RootWebArea 'Magento Admin' focused: True
+        [108] HeaderAsNonLandmark ''
+                [110] link 'Magento Admin Panel'
+                        [113] img 'Magento Admin Panel'
+        [101] group 'Welcome, please sign in'
+                [129] StaticText 'Username'
+                [104] textbox 'Username *' focused: True required: False
+                [134] StaticText 'Password'
+                [107] textbox 'Password *' required: False
+                [119] LayoutTable ''
+                        [126] button 'Sign in'
+                        [127] link 'Forgot your password?'
+        [109] FooterAsNonLandmark ''
+                [112] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 0
+Controller: Current unbacktracked length: 1
+Controller: Current known transitions: 5
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.3, reason='Login form is still visible and no authentication success or dashboard is shown', completed_substeps=('enter username', 'enter password'), missing_requirements=('submit login form', 'verify admin dashboard loaded'))
+Controller: Backtracking from state id: fed7829f44d1657c to target state id: 3187a0f450daa6b4
+Controller: Saving failed path...
+DFS Decision Type: DFSDecisionType.BACKTRACK
+DFS Decision Action: None
+DFS Decision is_done: False
+DFS Decision Target State ID: 3187a0f450daa6b4
+Executing DFS Decision...
+Executor: Executing BACKTRACK to target state id: 3187a0f450daa6b4
+Execution Result Mode: ExecutionMode.BACKTRACK_REPLAY
+====================================================================================================
+
+--- DFS Decision 8 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[1] RootWebArea 'Magento Admin' focused: True
+        [14] HeaderAsNonLandmark ''
+                [16] link 'Magento Admin Panel'
+                        [19] img 'Magento Admin Panel'
+        [7] group 'Welcome, please sign in'
+                [35] StaticText 'Username'
+                [10] textbox 'Username *' focused: True required: False
+                        [47] StaticText 'admin'
+                [40] StaticText 'Password'
+                [13] textbox 'Password *' required: False
+                [25] LayoutTable ''
+                        [32] button 'Sign in'
+                        [33] link 'Forgot your password?'
+        [15] FooterAsNonLandmark ''
+                [18] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 4
+Controller: Current unbacktracked length: 1
+Controller: Current known transitions: 6
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.7, reason='Username is entered but password is not provided and login form not submitted', completed_substeps=('enter username',), missing_requirements=('enter password', 'submit login form'))
+Controller: Untried actions available for state id: 3187a0f450daa6b4
+Controller: Chosen action: click [19]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: click [19]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: click [19]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 9 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[49] RootWebArea 'Magento Admin' focused: True
+        [62] HeaderAsNonLandmark ''
+                [64] link 'Magento Admin Panel'
+                        [67] img 'Magento Admin Panel'
+        [55] group 'Welcome, please sign in'
+                [83] StaticText 'Username'
+                [58] textbox 'Username *' focused: True required: False
+                [88] StaticText 'Password'
+                [61] textbox 'Password *' required: False
+                [73] LayoutTable ''
+                        [80] button 'Sign in'
+                        [81] link 'Forgot your password?'
+        [63] FooterAsNonLandmark ''
+                [66] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 0
+Controller: Current unbacktracked length: 0
+Controller: Current known transitions: 6
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.3, reason='Login form is still visible and password field is empty', completed_substeps=('enter username',), missing_requirements=('input password', 'submit login form'))
+Controller: Backtracking from state id: fed7829f44d1657c to target state id: 3187a0f450daa6b4
+Controller: Saving failed path...
+DFS Decision Type: DFSDecisionType.BACKTRACK
+DFS Decision Action: None
+DFS Decision is_done: False
+DFS Decision Target State ID: 3187a0f450daa6b4
+Executing DFS Decision...
+Executor: Executing BACKTRACK to target state id: 3187a0f450daa6b4
+Execution Result Mode: ExecutionMode.BACKTRACK_REPLAY
+====================================================================================================
+
+--- DFS Decision 10 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[1] RootWebArea 'Magento Admin' focused: True
+        [14] HeaderAsNonLandmark ''
+                [16] link 'Magento Admin Panel'
+                        [19] img 'Magento Admin Panel'
+        [7] group 'Welcome, please sign in'
+                [35] StaticText 'Username'
+                [10] textbox 'Username *' focused: True required: False
+                        [47] StaticText 'admin'
+                [40] StaticText 'Password'
+                [13] textbox 'Password *' required: False
+                [25] LayoutTable ''
+                        [32] button 'Sign in'
+                        [33] link 'Forgot your password?'
+        [15] FooterAsNonLandmark ''
+                [18] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 3
+Controller: Current unbacktracked length: 1
+Controller: Current known transitions: 7
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.7, reason='Username is entered but password is not provided and login form not submitted', completed_substeps=('enter username',), missing_requirements=('enter password', 'submit login form'))
+Controller: Untried actions available for state id: 3187a0f450daa6b4
+Controller: Chosen action: click [10]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: click [10]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: click [10]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 11 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[1] RootWebArea 'Magento Admin' focused: True
+        [14] HeaderAsNonLandmark ''
+                [16] link 'Magento Admin Panel'
+                        [19] img 'Magento Admin Panel'
+        [7] group 'Welcome, please sign in'
+                [35] StaticText 'Username'
+                [10] textbox 'Username *' focused: True required: False
+                        [47] StaticText 'admin'
+                [40] StaticText 'Password'
+                [13] textbox 'Password *' required: False
+                [25] LayoutTable ''
+                        [32] button 'Sign in'
+                        [33] link 'Forgot your password?'
+        [15] FooterAsNonLandmark ''
+                [18] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 2
+Controller: Current unbacktracked length: 1
+Controller: Current known transitions: 7
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.3, reason='Username is entered but password is not inputted and login form not submitted', completed_substeps=('enter username',), missing_requirements=('input password', 'submit login form'))
+Controller: Untried actions available for state id: 3187a0f450daa6b4
+Controller: Chosen action: type [13] [admin1234] [0]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: type [13] [admin1234] [0]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: type [13] [admin1234] [0]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 12 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[1] RootWebArea 'Magento Admin' focused: True
+        [14] HeaderAsNonLandmark ''
+                [16] link 'Magento Admin Panel'
+                        [19] img 'Magento Admin Panel'
+        [7] group 'Welcome, please sign in'
+                [35] StaticText 'Username'
+                [10] textbox 'Username *' required: False
+                        [47] StaticText 'admin'
+                [40] StaticText 'Password'
+                [13] textbox 'Password *' focused: True required: False
+                        [49] StaticText '•••••••••'
+                [25] LayoutTable ''
+                        [32] button 'Sign in'
+                        [33] link 'Forgot your password?'
+        [15] FooterAsNonLandmark ''
+                [18] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 0
+Controller: Current unbacktracked length: 0
+Controller: Current known transitions: 8
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.3, reason='Login form is still visible and password is entered but sign-in action not taken', completed_substeps=('enter username', 'enter password'), missing_requirements=('submit login form', 'verify admin dashboard load'))
+Controller: New state id:  3c32de6a712eb525
+Controller: Calling action generator...
+LLMActionGenerator: Found 7 candidate actions.
+LLMActionGenerator: Candidate actions: ['click [16]', 'click [19]', 'click [10]', 'click [13]', 'click [32]', 'click [33]', 'stop [done]']
+LLMActionGenerator response: {
+    "keep_candidate_indices": [4, 5],
+    "type_rewrites": {
+        "4": "type [13] admin1234 [0]"
+    },
+    "filtered_out_indices": [1, 2, 3, 6, 7]
+}
+Invalid type rewrite action: type [13] admin1234 [0]
+LLMActionGenerator kept: ['click [13]', 'click [32]']
+Controller: generated 2 filtered actions.
+Controller: Available actions: ['click [13]', 'click [32]']
+Controller: Preparing untried actions for state id: 3c32de6a712eb525
+Controller: Prepared 2 untried actions for state id: 3c32de6a712eb525
+Controller: Untried actions available for state id: 3c32de6a712eb525
+Controller: Chosen action: click [13]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: click [13]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: click [13]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 13 ---
+====================================================================================================
+Current Observation: Tab 0 (current): Magento Admin
+
+[1] RootWebArea 'Magento Admin' focused: True
+        [14] HeaderAsNonLandmark ''
+                [16] link 'Magento Admin Panel'
+                        [19] img 'Magento Admin Panel'
+        [7] group 'Welcome, please sign in'
+                [35] StaticText 'Username'
+                [10] textbox 'Username *' required: False
+                        [47] StaticText 'admin'
+                [40] StaticText 'Password'
+                [13] textbox 'Password *' focused: True required: False
+                        [49] StaticText '•••••••••'
+                [25] LayoutTable ''
+                        [32] button 'Sign in'
+                        [33] link 'Forgot your password?'
+        [15] FooterAsNonLandmark ''
+                [18] StaticText 'Copyright © 2026 Magento Commerce Inc. All rights reserved.'
+Calling DFS Controller...
+Controller: Current untried length: 1
+Controller: Current unbacktracked length: 1
+Controller: Current known transitions: 9
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=False, confidence=0.7, reason='Login form is still visible and password is entered, but sign-in button has not been clicked and admin dashboard is not visible', completed_substeps=('enter username', 'enter password'), missing_requirements=('click sign in button', 'wait for dashboard to load'))
+Controller: Untried actions available for state id: 3c32de6a712eb525
+Controller: Chosen action: click [32]
+DFS Decision Type: DFSDecisionType.EXPLORE
+DFS Decision Action: click [32]
+DFS Decision is_done: False
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Executor: Executing EXPLORE action: click [32]
+Execution Result Mode: ExecutionMode.EXPLORE
+====================================================================================================
+
+--- DFS Decision 14 ---
+====================================================================================================
+Current Observation: Tab {idx}
+
+[51] RootWebArea 'Dashboard / Magento Admin' focused: True busy: 1
+        [109] link 'Magento Admin Panel'
+                [119] img 'Magento Admin Panel'
+        [56] menubar '' orientation: horizontal
+                [58] link '\ue604 DASHBOARD'
+                [62] link '\ue60b SALES'
+                [66] link '\ue608 CATALOG'
+                [70] link '\ue603 CUSTOMERS'
+                [74] link '\ue609 MARKETING'
+                [78] link '\ue602 CONTENT'
+                [82] link '\ue60a REPORTS'
+                [86] link '\ue60d STORES'
+                [90] link '\ue610 SYSTEM'
+                [94] link '\ue612 FIND PARTNERS & EXTENSIONS'
+        [163] heading 'Dashboard'
+        [165] link '\ue600 admin'
+        [167] link '\ue607'
+        [103] textbox '\ue60c' required: False
+        [106] main ''
+                [135] StaticText 'Scope:'
+                [172] button 'All Store Views' hasPopup: menu
+                [175] link '\ue633 What is this?'
+                [142] button 'Reload Data'
+                [844] HeaderAsNonLandmark ''
+                        [846] StaticText 'Advanced Reporting'
+                [847] StaticText "Gain new insights and take command of your business' performance, using our dynamic product, order, and customer reports tailored to your customer data."
+                [848] link 'Go to Advanced Reporting \ue644'
+                [851] StaticText 'Chart is disabled. To enable the chart, click '
+                [852] link 'here'
+                [1135] StaticText 'Revenue'
+                [1056] StaticText '$0.00'
+                [1136] StaticText 'Tax'
+                [1137] StaticText 'Shipping'
+                [1138] StaticText 'Quantity'
+                [1070] StaticText '0'
+                [941] StaticText 'Lifetime Sales'
+                [944] StaticText '$0.00'
+                [948] StaticText 'Average Order'
+                [955] StaticText 'Last Orders'
+                [956] table ''
+                        [981] row ''
+                                [982] columnheader 'Customer' required: False
+                                [983] columnheader 'Items' required: False
+                                [984] columnheader 'Total' required: False
+                        [985] row 'http://localhost:7780/admin/sales/order/view/order_id/299/'
+                                [990] gridcell 'Sarah Miller' required: False
+                                [991] gridcell '5' required: False
+                                [992] gridcell '$194.40' required: False
+                        [986] row 'http://localhost:7780/admin/sales/order/view/order_id/65/'
+                                [993] gridcell 'Grace Nguyen' required: False
+                                [994] gridcell '4' required: False
+
+Calling DFS Controller...
+Controller: Current untried length: 0
+Controller: Current unbacktracked length: 0
+Controller: Current known transitions: 10
+Controller: Called completion detector...
+Controller: Completion Detector Result:  CompletionResult(is_complete=True, confidence=0.99, reason='The admin dashboard is visible and contains authenticated content such as the navigation menu and order data, confirming successful login.', completed_substeps=('Enter the Magento Admin login URL', 'Input the admin username', 'Input the admin password', 'Submit the login form', 'Wait for the admin dashboard to load', 'Verify the authenticated admin area is visible'), missing_requirements=())
+DFS Decision Type: DFSDecisionType.DONE_SUCCESS
+DFS Decision Action: None
+DFS Decision is_done: True
+DFS Decision Target State ID: None
+Executing DFS Decision...
+Execution Result Mode: ExecutionMode.NO_OP
+DFS Controller indicates the task is done. Stopping execution.

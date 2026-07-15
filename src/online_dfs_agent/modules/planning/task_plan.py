@@ -22,3 +22,4 @@ class TaskPlan:
 
     def is_empty(self) -> bool:
         return len(self.steps) == 0
+    

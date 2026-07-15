@@ -17,9 +17,16 @@ class CompletionResult:
     is_complete: bool
     confidence: float
     reason: str
-    completed_substeps: tuple[str, ...] = field(default_factory=tuple)
-    missing_requirements: tuple[str, ...] = field(default_factory=tuple)
 
+    final_answer: str | None = None
+
+    completed_substeps: tuple[str, ...] = field(
+        default_factory=tuple
+    )
+    missing_requirements: tuple[str, ...] = field(
+        default_factory=tuple
+    )
+    
     @property
     def is_goal(self) -> bool:
         return self.is_complete
@@ -114,33 +121,33 @@ class LLMCompletionDetector:
         Current observation:
         {current_observation}
 
-        Decide whether the task is completed.
-
-        Return JSON only using this exact schema:
-        {{
-        "is_complete": true,
-        "confidence": 0.0,
-        "reason": "short reason",
-        "completed_substeps": ["substep that appears completed"],
-        "missing_requirements": ["what is still missing"]
-        }}
-
-        Rules:
-        - Use true only if the task is clearly completed.
-        - Use false if more GUI actions are likely needed.
-        - Use false if the page only shows progress toward the task.
-        - Use false if you are unsure.
-        - confidence must be between 0 and 1.
-        - No markdown.
-        - No explanation outside JSON.
+        {COMPLETION_DETECTOR_PROMPT}
         """.strip()
 
-    def _parse_response(self, response: str) -> CompletionResult:
+    def _parse_response(
+        self,
+        response: str,
+    ) -> CompletionResult:
         data = self._parse_json(response)
 
-        is_complete = bool(data.get("is_complete", False))
-        confidence = self._parse_confidence(data.get("confidence", 0.0))
-        reason = str(data.get("reason", "")).strip()
+        is_complete = bool(
+            data.get("is_complete", False)
+        )
+        confidence = self._parse_confidence(
+            data.get("confidence", 0.0)
+        )
+        reason = str(
+            data.get("reason", "")
+        ).strip()
+
+        final_answer: str | None = None
+        raw_final_answer = data.get("final_answer")
+
+        if is_complete and isinstance(raw_final_answer, str):
+            cleaned_answer = raw_final_answer.strip()
+
+            if cleaned_answer:
+                final_answer = cleaned_answer
 
         completed_substeps = self._parse_string_list(
             data.get("completed_substeps", [])
@@ -153,6 +160,7 @@ class LLMCompletionDetector:
             is_complete=is_complete,
             confidence=confidence,
             reason=reason,
+            final_answer=final_answer,
             completed_substeps=tuple(completed_substeps),
             missing_requirements=tuple(missing_requirements),
         )
@@ -199,3 +207,32 @@ class LLMCompletionDetector:
                 result.append(item)
 
         return result
+    
+    
+
+COMPLETION_DETECTOR_PROMPT = """
+Decide whether the task is completed.
+
+Return JSON only using this exact schema:
+{{
+    "is_complete": true,
+    "confidence": 0.0,
+    "reason": "short reason",
+    "final_answer": "exact answer copied from the current page, or null",
+    "completed_substeps": ["substep that appears completed"],
+    "missing_requirements": ["what is still missing"]
+}}
+
+Rules:
+- Use true only if the task is clearly completed.
+- For information-retrieval tasks, final_answer must contain the exact answer.
+- Copy final_answer from visible evidence in the current observation.
+- Do not guess or infer an answer that is not visible.
+- If the task is incomplete, final_answer must be null.
+- For pure action tasks, final_answer may be null.
+- Use false if more GUI actions are likely needed.
+- Use false if you are unsure.
+- confidence must be between 0 and 1.
+- No markdown.
+- No explanation outside JSON.
+"""

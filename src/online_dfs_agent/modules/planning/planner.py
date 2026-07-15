@@ -64,21 +64,7 @@ class LLMPlanner:
                 Task:
                 {task_instruction}
 
-                Return JSON only using this exact schema:
-                {{
-                "substeps": [
-                    "substep 1",
-                    "substep 2"
-                ]
-                }}
-
-                Rules:
-                - Maximum {self.max_steps} substeps.
-                - Each substep should be short.
-                - Each substep should describe what needs to be achieved, not how to click it.
-                - Do not overcomplicate the substeps. Keep them simple and high-level.
-                - No markdown.
-                - No explanation.
+                {PLANNER_PROMPT.format(MAX_STEPS=self.max_steps)}
                 """.strip()
 
     def _parse_substeps(self, response: str) -> list[str]:
@@ -119,3 +105,22 @@ class LLMPlanner:
             raise ValueError(f"Planner JSON response must be an object: {text}")
 
         return parsed
+    
+    
+PLANNER_PROMPT = """
+Return JSON only using this exact schema:
+{{
+"substeps": [
+    "substep 1",
+    "substep 2"
+]
+}}
+
+Rules:
+- Maximum {MAX_STEPS} substeps.
+- Each substep should be short.
+- Each substep should describe what needs to be achieved, not how to click it.
+- Do not overcomplicate the substeps. Keep them simple and high-level.
+- No markdown.
+- No explanation.
+"""
