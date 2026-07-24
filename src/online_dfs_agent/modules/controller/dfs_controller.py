@@ -9,7 +9,7 @@ from online_dfs_agent.modules.state.gui_state import GUIState
 from online_dfs_agent.modules.memory.state_memory import StateMemory
 from online_dfs_agent.modules.memory.failure_memory import FailureMemory
 from online_dfs_agent.modules.completion.completion_context import CompletionContext
-from online_dfs_agent.modules.completion.completion_detector import LLMCompletionDetector, CompletionDetectorProtocol
+from online_dfs_agent.modules.completion.completion_detector import CompletionResult, LLMCompletionDetector, CompletionDetectorProtocol
 from online_dfs_agent.modules.actions.actions_generator import ActionGeneratorProtocol, LLMActionGenerator
 from online_dfs_agent.modules.actions.action_generator_context import ActionGenerationContext
 
@@ -47,7 +47,7 @@ class DFSDecision:
     action: GUIAction | None = None
     target_state: GUIState | None = None
     final_answer: str | None = None
-    
+        
     @property
     def is_done(self) -> bool:
         return self.decision_type in {
@@ -107,6 +107,8 @@ class OnlineDFSController:
 
     step_count: int = 0
     backtrack_count: int = 0
+    
+    last_completion_result: CompletionResult | None = None
 
     def reset(self) -> None:
         self.result.clear()
@@ -140,6 +142,7 @@ class OnlineDFSController:
         
         print("Controller: Called completion detector...")
         completion_result = self.completion_detector.detect(completion_context)
+        self.last_completion_result = completion_result
         print("Controller: Completion Detector Result: ", completion_result)
 
         if completion_result.is_complete:

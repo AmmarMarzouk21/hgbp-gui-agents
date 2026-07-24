@@ -12,10 +12,65 @@ from online_dfs_agent.utils.constants import (
 )
 
 
+CLICKABLE_ROLES = frozenset(
+    {
+        "button",
+        "link",
+        "checkbox",
+        "radio",
+        "combobox",
+        "menuitem",
+        "menuitemcheckbox",
+        "menuitemradio",
+        "option",
+        "tab",
+        "treeitem",
+        "switch",
+        "slider",
+        "spinbutton",
+        # "textbox",
+        # "searchbox",
+    }
+)
+
+HOVERABLE_ROLES = frozenset(
+    {
+        "button",
+        "link",
+        "menuitem",
+        "menuitemcheckbox",
+        "menuitemradio",
+        "option",
+        "tab",
+        "treeitem",
+    }
+)
+
+TYPEABLE_ROLES = frozenset(
+    {
+        "textbox",
+        "searchbox",
+        "combobox",
+        "spinbutton",
+    }
+)
+
+
 @dataclass
 class ValidActions:
     """
-    Generates mechanically valid WebArena ID-based actions from the current GUIState.
+    Generates mechanically valid WebArena actions from a GUIState.
+
+    Nested accessibility nodes that belong to the same visual control are
+    mapped to one representative interactive element.
+
+    Example:
+
+        tab
+            link
+                StaticText
+
+    produces only one click action targeting the outer tab.
     """
 
     dummy_text: str = "dummy"
@@ -36,29 +91,48 @@ class ValidActions:
     include_go_forward: bool = False
     include_goto_current_url: bool = False
 
-    include_stop: bool = True
+    include_stop: bool = False
 
-    # If a textbox already exposes a StaticText child value, do not generate
-    # another type action for it.
+    # If a textbox already contains a value, do not generate another
+    # type action for it.
     skip_filled_text_inputs: bool = True
 
-    scroll_directions: tuple[str, ...] = ("down", "up")
+    scroll_directions: tuple[str, ...] = (
+        "down",
+        "up",
+    )
 
-    # [1] means type + press Enter. For now this is dangerous because it can
-    # submit forms too early, e.g. typing username then pressing Enter.
+    # 1 means type and then press Enter. For now, only generate normal
+    # typing actions because Enter can submit forms prematurely.
     type_enter_flags: tuple[int, ...] = (0,)
 
-    def get_available_actions(self, state: GUIState) -> list[GUIAction]:
+    def get_available_actions(
+        self,
+        state: GUIState,
+    ) -> list[GUIAction]:
         raw_actions: list[str] = []
 
-        raw_actions.extend(self._element_actions(state))
-        raw_actions.extend(self._global_actions(state))
+        raw_actions.extend(
+            self._element_actions(state)
+        )
+        raw_actions.extend(
+            self._global_actions(state)
+        )
 
         return self._to_gui_actions(raw_actions)
 
-    def _element_actions(self, state: GUIState) -> list[str]:
+    def _element_actions(
+        self,
+        state: GUIState,
+    ) -> list[str]:
         raw_actions: list[str] = []
-        text = self.dummy_text[:TYPING_MAX_LENGTH]
+
+        seen_click_targets: set[int] = set()
+        seen_hover_targets: set[int] = set()
+
+        dummy_text = self.dummy_text[
+            :TYPING_MAX_LENGTH
+        ]
 
         for element_id in state.element_ids:
             element = state.elements.get(element_id)
@@ -66,114 +140,151 @@ class ValidActions:
             if element is None:
                 continue
 
-            if self.include_click and self._is_clickable_element(element, state):
-                raw_actions.append(f"click [{element_id}]")
+            if self.include_click:
+                click_target = (
+                    self._representative_interaction_target(
+                        element=element,
+                        state=state,
+                        allowed_roles=CLICKABLE_ROLES,
+                        skip_selected_tabs=True,
+                    )
+                )
 
-            if self.include_hover and self._is_hoverable_element(element, state):
-                raw_actions.append(f"hover [{element_id}]")
+                if (
+                    click_target is not None
+                    and click_target.element_id
+                    not in seen_click_targets
+                ):
+                    raw_actions.append(
+                        f"click [{click_target.element_id}]"
+                    )
+                    seen_click_targets.add(
+                        click_target.element_id
+                    )
 
-            if self.include_type and self._is_typeable_element(element, state):
+            if self.include_hover:
+                hover_target = (
+                    self._representative_interaction_target(
+                        element=element,
+                        state=state,
+                        allowed_roles=HOVERABLE_ROLES,
+                        skip_selected_tabs=False,
+                    )
+                )
+
+                if (
+                    hover_target is not None
+                    and hover_target.element_id
+                    not in seen_hover_targets
+                ):
+                    raw_actions.append(
+                        f"hover [{hover_target.element_id}]"
+                    )
+                    seen_hover_targets.add(
+                        hover_target.element_id
+                    )
+
+            if (
+                self.include_type
+                and self._is_typeable_element(
+                    element=element,
+                    state=state,
+                )
+            ):
                 for enter_flag in self.type_enter_flags:
                     raw_actions.append(
-                        f"type [{element_id}] [{text}] [{enter_flag}]"
+                        f"type [{element.element_id}] "
+                        f"[{dummy_text}] "
+                        f"[{enter_flag}]"
                     )
 
         return raw_actions
 
-    def _global_actions(self, state: GUIState) -> list[str]:
-        raw_actions: list[str] = []
-
-        if self.include_scroll:
-            for direction in self.scroll_directions:
-                raw_actions.append(f"scroll [{direction}]")
-
-        if self.include_press:
-            for key in SPECIAL_KEYS:
-                raw_actions.append(f"press [{key}]")
-
-        if self.include_new_tab:
-            raw_actions.append("new_tab")
-
-        if self.include_close_tab:
-            raw_actions.append("close_tab")
-
-        if self.include_tab_focus:
-            for tab_index in self._extract_tab_indices(state):
-                raw_actions.append(f"tab_focus [{tab_index}]")
-
-        if self.include_go_back:
-            raw_actions.append("go_back")
-
-        if self.include_go_forward:
-            raw_actions.append("go_forward")
-
-        if self.include_goto_current_url and state.url:
-            raw_actions.append(f"goto [{state.url}]")
-
-        if self.include_stop:
-            raw_actions.append(f"stop [{self.dummy_stop_answer}]")
-
-        return raw_actions
-
-    def _is_clickable_element(
+    def _representative_interaction_target(
         self,
         element: GUIElement,
         state: GUIState,
-    ) -> bool:
-        role = element.role.lower()
+        allowed_roles: frozenset[str],
+        skip_selected_tabs: bool,
+    ) -> GUIElement | None:
+        """
+        Find one representative interactive element for an accessibility
+        node and its ancestors.
 
-        if role in {
-            "button",
-            "link",
-            "checkbox",
-            "radio",
-            "combobox",
-            "menuitem",
-            "menuitemcheckbox",
-            "menuitemradio",
-            "option",
-            "tab",
-            "treeitem",
-            "switch",
-            "slider",
-            "spinbutton",
-        }:
-            return True
+        The outermost interactive ancestor is selected.
 
-        # Text inputs are clickable/focusable.
-        if role in {"textbox", "searchbox"}:
-            return True
+        Examples:
 
-        # WebArena/Chrome accessibility tree may expose images or text inside
-        # clickable parents. Keep them only if the parent is clickable.
-        if role in {"img", "statictext"}:
-            return self._has_clickable_parent(element, state)
+            tab -> link -> StaticText
+                returns the tab
 
-        return False
+            link -> img
+                returns the link
 
-    def _is_hoverable_element(
-        self,
+            button -> StaticText
+                returns the button
+        """
+
+        current: GUIElement | None = element
+        interactive_chain: list[GUIElement] = []
+
+        while current is not None:
+            if current.role.lower() in allowed_roles:
+                interactive_chain.append(current)
+
+            if current.parent_id is None:
+                break
+
+            current = state.elements.get(
+                current.parent_id
+            )
+
+        if not interactive_chain:
+            return None
+
+        # The list starts with the nearest interactive node and moves
+        # upward. The final item is the outermost interactive ancestor.
+        representative = interactive_chain[-1]
+
+        if self._is_disabled(representative):
+            return None
+
+        if (
+            skip_selected_tabs
+            and representative.role.lower() == "tab"
+            and self._has_true_property(
+                representative,
+                "selected",
+            )
+        ):
+            # Clicking the already-selected tab is a no-op.
+            return None
+
+        return representative
+
+    @staticmethod
+    def _is_disabled(
         element: GUIElement,
-        state: GUIState,
     ) -> bool:
-        role = element.role.lower()
+        return ValidActions._has_true_property(
+            element,
+            "disabled",
+        )
 
-        if role in {
-            "button",
-            "link",
-            "menuitem",
-            "menuitemcheckbox",
-            "menuitemradio",
-            "option",
-            "tab",
-            "treeitem",
-        }:
-            return True
-
-        if role in {"img", "statictext"}:
-            return self._has_clickable_parent(element, state)
-
-        return False
+    @staticmethod
+    def _has_true_property(
+        element: GUIElement,
+        property_name: str,
+    ) -> bool:
+        return (
+            re.search(
+                rf"\b{re.escape(property_name)}"
+                rf":\s*True\b",
+                element.raw_line,
+                flags=re.IGNORECASE,
+            )
+            is not None
+        )
 
     def _is_typeable_element(
         self,
@@ -182,48 +293,22 @@ class ValidActions:
     ) -> bool:
         role = element.role.lower()
 
-        if role not in {
-            "textbox",
-            "searchbox",
-            "combobox",
-            "spinbutton",
-        }:
+        if role not in TYPEABLE_ROLES:
             return False
 
-        if self.skip_filled_text_inputs and self._text_input_has_value(element, state):
+        if self._is_disabled(element):
+            return False
+
+        if (
+            self.skip_filled_text_inputs
+            and self._text_input_has_value(
+                element=element,
+                state=state,
+            )
+        ):
             return False
 
         return True
-
-    def _has_clickable_parent(
-        self,
-        element: GUIElement,
-        state: GUIState,
-    ) -> bool:
-        parent_id = element.parent_id
-
-        if parent_id is None:
-            return False
-
-        parent = state.elements.get(parent_id)
-
-        if parent is None:
-            return False
-
-        return parent.role.lower() in {
-            "button",
-            "link",
-            "checkbox",
-            "radio",
-            "combobox",
-            "menuitem",
-            "menuitemcheckbox",
-            "menuitemradio",
-            "option",
-            "tab",
-            "treeitem",
-            "switch",
-        }
 
     def _text_input_has_value(
         self,
@@ -231,12 +316,12 @@ class ValidActions:
         state: GUIState,
     ) -> bool:
         """
-        WebArena accessibility tree often represents typed input value as a
-        StaticText child under the textbox.
+        WebArena often represents a textbox value as a StaticText child.
 
         Example:
-            [10] textbox 'Username *'
-                    [47] StaticText 'admin'
+
+            textbox 'Username'
+                StaticText 'admin'
         """
 
         for child_id in element.children_ids:
@@ -245,31 +330,125 @@ class ValidActions:
             if child is None:
                 continue
 
-            if child.role.lower() == "statictext" and child.name.strip():
+            if (
+                child.role.lower() == "statictext"
+                and child.name.strip()
+            ):
                 return True
+
+        # Some accessibility trees expose the value as an attribute on
+        # the input element itself.
+        value_match = re.search(
+            r"\bvalue:\s*'([^']*)'",
+            element.raw_line,
+        )
+
+        if (
+            value_match is not None
+            and value_match.group(1).strip()
+        ):
+            return True
 
         return False
 
-    def _extract_tab_indices(self, state: GUIState) -> list[int]:
+    def _global_actions(
+        self,
+        state: GUIState,
+    ) -> list[str]:
+        raw_actions: list[str] = []
+
+        if self.include_scroll:
+            for direction in self.scroll_directions:
+                raw_actions.append(
+                    f"scroll [{direction}]"
+                )
+
+        if self.include_press:
+            for key in SPECIAL_KEYS:
+                raw_actions.append(
+                    f"press [{key}]"
+                )
+
+        if self.include_new_tab:
+            raw_actions.append("new_tab")
+
+        if self.include_close_tab:
+            raw_actions.append("close_tab")
+
+        if self.include_tab_focus:
+            for tab_index in self._extract_tab_indices(
+                state
+            ):
+                raw_actions.append(
+                    f"tab_focus [{tab_index}]"
+                )
+
+        if self.include_go_back:
+            raw_actions.append("go_back")
+
+        if self.include_go_forward:
+            raw_actions.append("go_forward")
+
+        if (
+            self.include_goto_current_url
+            and state.url
+        ):
+            raw_actions.append(
+                f"goto [{state.url}]"
+            )
+
+        if self.include_stop:
+            raw_actions.append(
+                f"stop [{self.dummy_stop_answer}]"
+            )
+
+        return raw_actions
+
+    def _extract_tab_indices(
+        self,
+        state: GUIState,
+    ) -> list[int]:
         tab_indices: list[int] = []
 
-        for match in re.finditer(r"Tab\s+(\d+)", state.observation_text):
-            tab_indices.append(int(match.group(1)))
+        for match in re.finditer(
+            r"Tab\s+(\d+)",
+            state.observation_text,
+        ):
+            tab_indices.append(
+                int(match.group(1))
+            )
 
         if not tab_indices:
             tab_indices.append(0)
 
-        return sorted(set(tab_indices))[:MAX_PAGE_NUMBER]
+        return sorted(
+            set(tab_indices)
+        )[:MAX_PAGE_NUMBER]
 
-    def _to_gui_actions(self, raw_actions: list[str]) -> list[GUIAction]:
+    def _to_gui_actions(
+        self,
+        raw_actions: list[str],
+    ) -> list[GUIAction]:
         actions: list[GUIAction] = []
-        seen: set[str] = set()
+        seen_raw_actions: set[str] = set()
 
         for raw_action in raw_actions:
-            if raw_action in seen:
+            if raw_action in seen_raw_actions:
                 continue
 
-            actions.append(GUIAction.from_raw(raw_action))
-            seen.add(raw_action)
+            try:
+                action = GUIAction.from_raw(
+                    raw_action
+                )
+            except Exception as exc:
+                print(
+                    "ValidActions: failed to parse action:",
+                    raw_action,
+                    exc,
+                )
+                continue
+
+            actions.append(action)
+            seen_raw_actions.add(raw_action)
 
         return actions

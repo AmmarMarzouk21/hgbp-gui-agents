@@ -7,6 +7,13 @@ from typing import Any
 from online_dfs_agent.modules.state.gui_state import GUIState, GUIElement
 from online_dfs_agent.modules.actions.gui_action import GUIAction
 
+
+class TransientObservationError(RuntimeError):
+    """
+    Raised when WebArena returns an accessibility snapshot while the page
+    is still loading or updating.
+    """
+
 class StateObserver:
     """
     Converts WebArena observations into GUIState objects.
@@ -23,20 +30,39 @@ class StateObserver:
         hash_size: int = 16,
         strip_element_ids_from_state_id: bool = True,
         strip_focus_flags: bool = True,
+        reject_busy_observations: bool = False,
     ):
         self.hash_size = hash_size
-        self.strip_element_ids_from_state_id = strip_element_ids_from_state_id
+        self.strip_element_ids_from_state_id = (
+            strip_element_ids_from_state_id
+        )
         self.strip_focus_flags = strip_focus_flags
+        self.reject_busy_observations = (
+            reject_busy_observations
+        )
 
     def to_state(
         self,
         observation: Any,
         info: dict[str, Any] | None = None,
-        path_actions: list[GUIAction] | tuple[GUIAction, ...] | None = None,
+        path_actions: list[GUIAction]
+        | tuple[GUIAction, ...]
+        | None = None,
     ) -> GUIState:
         raw_observation_text = self._extract_observation_text(
             observation
         )
+
+        if (
+            self.reject_busy_observations
+            and self._is_transient_observation(
+                raw_observation_text
+            )
+        ):
+            raise TransientObservationError(
+                "The accessibility tree is still busy/loading. "
+                "Request another observation before creating a GUIState."
+            )
 
         (
             observation_text,
@@ -52,9 +78,10 @@ class StateObserver:
         url = self._extract_url(info)
         title = self._extract_title(observation_text)
 
-        # These now parse deterministic agent IDs.
         elements = self._parse_elements(observation_text)
-        element_ids = self._extract_element_ids(observation_text)
+        element_ids = self._extract_element_ids(
+            observation_text
+        )
 
         state_id = self._make_state_id(
             canonical_text=canonical_text,
@@ -121,7 +148,10 @@ class StateObserver:
 
         return str(observation)
 
-    def _canonicalize_observation_text(self, text: str) -> str:
+    def _canonicalize_observation_text(
+        self,
+        text: str,
+    ) -> str:
         lines: list[str] = []
 
         for line in text.splitlines():
@@ -133,10 +163,45 @@ class StateObserver:
             line = re.sub(r"\s+", " ", line)
 
             if self.strip_focus_flags:
-                line = re.sub(r"\s*focused:\s*(True|False)", "", line) #TODO: is this correct? should we ignore focus for state
+                line = re.sub(
+                    r"\s*focused:\s*(True|False)",
+                    "",
+                    line,
+                )
 
             if self.strip_element_ids_from_state_id:
-                line = re.sub(r"^\[(\d+)\]\s*", "[ID] ", line) #TODO: is this correct? should we ignore element ids for state
+                line = re.sub(
+                    r"^\[(\d+)\]\s*",
+                    "[ID] ",
+                    line,
+                )
+
+            # Chromium may alternate between semantic and layout-table roles
+            # for the same visible table cell.
+            line = re.sub(
+                r"^(\[ID\]\s+)"
+                r"(?:LayoutTableCell|gridcell|columnheader|rowheader)\b",
+                r"\1tablecell",
+                line,
+            )
+
+            # Same issue for rows.
+            line = re.sub(
+                r"^(\[ID\]\s+)"
+                r"(?:LayoutTableRow|row)\b",
+                r"\1tablerow",
+                line,
+            )
+
+            # required=False contains no useful state information and appears
+            # inconsistently depending on the inferred accessibility role.
+            line = re.sub(
+                r"\s+required:\s*False\b",
+                "",
+                line,
+            )
+
+            line = re.sub(r"\s+", " ", line).strip()
 
             lines.append(line)
 
@@ -277,4 +342,26 @@ class StateObserver:
         return (
             "\n".join(normalized_lines),
             browser_id_by_agent_id,
+        )
+        
+    @staticmethod
+    def _is_transient_observation(
+        observation_text: str,
+    ) -> bool:
+        """
+        Detect accessibility snapshots captured while the page is still
+        loading or updating.
+
+        Examples:
+            RootWebArea 'Dashboard' busy: 1
+            RootWebArea 'Dashboard' busy: True
+        """
+
+        return (
+            re.search(
+                r"\bbusy:\s*(?:1|True)\b",
+                observation_text,
+                flags=re.IGNORECASE,
+            )
+            is not None
         )

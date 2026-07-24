@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import textwrap
 from dataclasses import dataclass, field
 
 from online_dfs_agent.modules.llm.llm_client import LLMClientProtocol, OpenAICompatibleLLMClient
@@ -15,6 +16,7 @@ class LLMPlanner:
 
     Input:
         Main WebArena task instruction.
+        Optional initial observation / URL.
 
     Output:
         Natural-language substeps.
@@ -24,11 +26,21 @@ class LLMPlanner:
     max_steps: int = 8
     temperature: float = 0.0
     max_tokens: int = 512
+    max_observation_chars: int = 6000
 
-    def plan(self, task_instruction: str) -> TaskPlan:
+    def plan(
+        self,
+        task_instruction: str,
+        initial_observation: str | None = None,
+        initial_url: str | None = None,
+    ) -> TaskPlan:
         response = self.llm_client.chat(
             system_prompt=self._system_prompt(),
-            user_prompt=self._user_prompt(task_instruction),
+            user_prompt=self._user_prompt(
+                task_instruction=task_instruction,
+                initial_observation=initial_observation,
+                initial_url=initial_url,
+            ),
             temperature=self.temperature,
             max_tokens=self.max_tokens,
         )
@@ -53,19 +65,63 @@ class LLMPlanner:
         return (
             "You are the planner module of a GUI agent. "
             "Your job is to decompose the user task into high-level substeps. "
+            "You may use the initial webpage observation to understand the website context, "
+            "for example whether the agent starts on a login page, dashboard, product page, "
+            "search page, or form page. "
             "Do not output browser actions. "
             "Do not output click/type/scroll commands. "
             "Do not mention element IDs. "
             "Return JSON only."
         )
 
-    def _user_prompt(self, task_instruction: str) -> str:
-        return f"""
-                Task:
-                {task_instruction}
+    def _user_prompt(
+        self,
+        task_instruction: str,
+        initial_observation: str | None,
+        initial_url: str | None,
+    ) -> str:
+        observation_block = self._build_initial_observation_block(
+            initial_observation=initial_observation,
+            initial_url=initial_url,
+        )
 
-                {PLANNER_PROMPT.format(MAX_STEPS=self.max_steps)}
-                """.strip()
+        return textwrap.dedent(
+            f"""
+            Task:
+            {task_instruction}
+
+            {observation_block}
+
+            {PLANNER_PROMPT.format(MAX_STEPS=self.max_steps)}
+            """
+        ).strip()
+
+    def _build_initial_observation_block(
+        self,
+        initial_observation: str | None,
+        initial_url: str | None,
+    ) -> str:
+        parts: list[str] = []
+
+        if initial_url:
+            parts.append(f"Initial URL:\n{initial_url}")
+
+        if initial_observation:
+            compact_observation = self._compact_observation(initial_observation)
+            parts.append(f"Initial webpage observation:\n{compact_observation}")
+
+        if not parts:
+            return "Initial webpage observation:\nNot provided."
+
+        return "\n\n".join(parts)
+
+    def _compact_observation(self, observation: str) -> str:
+        observation = observation.strip()
+
+        if len(observation) <= self.max_observation_chars:
+            return observation
+
+        return observation[: self.max_observation_chars] + "\n...[observation truncated]"
 
     def _parse_substeps(self, response: str) -> list[str]:
         data = self._parse_json(response)
@@ -105,22 +161,26 @@ class LLMPlanner:
             raise ValueError(f"Planner JSON response must be an object: {text}")
 
         return parsed
-    
-    
+
+
 PLANNER_PROMPT = """
 Return JSON only using this exact schema:
 {{
-"substeps": [
+  "substeps": [
     "substep 1",
     "substep 2"
-]
+  ]
 }}
 
 Rules:
 - Maximum {MAX_STEPS} substeps.
+- Use the initial webpage observation only to understand the starting context.
 - Each substep should be short.
 - Each substep should describe what needs to be achieved, not how to click it.
-- Do not overcomplicate the substeps. Keep them simple and high-level.
+- Do not output concrete GUI actions.
+- Do not mention element IDs.
+- Do not overcomplicate the substeps. 
+- Make substeps simple, minimal and high-level.
 - No markdown.
 - No explanation.
 """

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from online_dfs_agent.modules.actions.gui_action import GUIAction
 from online_dfs_agent.modules.planning.task_plan import TaskPlan
 from online_dfs_agent.modules.state.gui_state import GUIState
+
+if TYPE_CHECKING:
+    from online_dfs_agent.modules.completion.completion_detector import CompletionResult
+
 
 
 @dataclass(frozen=True)
@@ -14,6 +19,8 @@ class CompletionContext:
 
     action_history: tuple[GUIAction, ...]
     observation_history: tuple[str, ...]
+    
+    last_completion_result: CompletionResult | None = None
 
     plan: TaskPlan | None = None
 
@@ -30,8 +37,8 @@ class CompletionContext:
 
     def recent_observation_text(
         self,
-        max_observations: int = 3,
-        max_chars_per_observation: int = 1500,
+        max_observations: int = 2,
+        max_chars_per_observation: int = 25000,
     ) -> str:
         observations = self.observation_history[-max_observations:]
 
@@ -53,3 +60,14 @@ class CompletionContext:
             return "No plan available."
 
         return self.plan.as_text()
+    
+    def last_completion_result_text(self) -> str:
+        if self.last_completion_result is None:
+            return "No previous completion result available."
+
+        return (
+            f"(Is Complete: {self.last_completion_result.is_complete}\n"
+            f"Confidence: {self.last_completion_result.confidence}\n"
+            f"Reason: {self.last_completion_result.reason}\n"
+            f"Final Answer: {self.last_completion_result.final_answer})"
+        )

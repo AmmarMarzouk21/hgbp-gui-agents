@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 import json
 from dataclasses import asdict, dataclass
+import time
 
 from browser_env import ScriptBrowserEnv
 
@@ -15,7 +16,7 @@ from online_dfs_agent.env.webarena_adapter import WebArenaAdapter
 from online_dfs_agent.modules.actions.action_generator_context import ActionGenerationContext
 from online_dfs_agent.modules.actions.actions_generator import LLMActionGenerator, ACTIONS_PROMPT
 from online_dfs_agent.modules.completion.completion_context import CompletionContext
-from online_dfs_agent.modules.completion.completion_detector import LLMCompletionDetector, COMPLETION_DETECTOR_PROMPT
+from online_dfs_agent.modules.completion.completion_detector import CompletionResult, LLMCompletionDetector, COMPLETION_DETECTOR_PROMPT
 from online_dfs_agent.modules.controller.dfs_controller import DFSDecision, OnlineDFSController
 from online_dfs_agent.modules.execution.executor import ExecutionMode, ExecutionResult, Executor
 from online_dfs_agent.modules.memory.episode_trace import EpisodeTrace
@@ -23,11 +24,14 @@ from online_dfs_agent.modules.memory.execution_memory import ExecutionMemory
 from online_dfs_agent.modules.planning.planner import LLMPlanner, PLANNER_PROMPT
 from online_dfs_agent.modules.planning.task_plan import PlanStep, TaskPlan
 from online_dfs_agent.modules.state.gui_state import GUIState
-from online_dfs_agent.modules.state.state_observer import StateObserver
+from online_dfs_agent.modules.state.state_observer import (
+    StateObserver,
+    TransientObservationError,
+)
 
 @dataclass(frozen=True)
 class PipelineRunResult:
-    task_id: int
+    #task_id: int
     success: bool
     final_answer: str | None
     reason: str
@@ -36,7 +40,7 @@ class PipelineRunResult:
     final_url: str | None
     
 WEBARENA_ROOT = Path.home() / "projects/webarena"
-TASK_ID = 0
+TASK_ID = 121
 
 source_config = (
     WEBARENA_ROOT
@@ -54,7 +58,7 @@ if "shopping_admin" not in task_config.get("sites", []):
 
 # The official config contains:
 # "./.auth/shopping_admin_state.json"
-#
+
 # Convert it to an absolute path because pipeline_test.py is executed
 # from your hgbp repository, not necessarily from the WebArena folder.
 storage_state = task_config.get("storage_state")
@@ -76,16 +80,47 @@ runtime_config.write_text(
 )
 
 TASK_CONFIG = str(runtime_config)
-TASK_INSTRUCTION = task_config["intent"]
+TASK_VARIABLES = {
+   "product": "Strike Endurance Tee",
+}
+
+
+def render_task_instruction(task_config: dict[str, object], variables: dict[str, object]) -> str:
+    # if task variables is empty, return task_config["intent"], otherwise add variables using task_config["intent_template"] replace {{variable_name}} with variable value
+    if not variables:
+        return task_config["intent"]
+    for name, value in variables.items():
+        rendered = task_config["intent_template"].replace(f"{{{{{name}}}}}", str(value))
+    return rendered
+
+
+TASK_INSTRUCTION = render_task_instruction(
+    task_config,
+    TASK_VARIABLES,
+)
 
 MAX_DFS_DECISIONS = 50
+
+# TASK_CONFIG = str(REPO_ROOT / "experiments" / "shopping_admin_local.json")
+
+# # TASK_INSTRUCTION = (
+# #     "Log into the Magento Admin page using username admin and password admin1234. and return the current Revenue value from the dashboard."
+# #     "The task is complete when the admin dashboard is visible and you read the Revenue value."
+# # )
+
+# TASK_INSTRUCTION = (
+#     "Log into the Magento Admin page using username admin and password admin1234 and read the price value of the last order."
+#    # "The task is complete when the admin dashboard is visible and you read the Revenue value."
+# )
+
+# MAX_DFS_DECISIONS = 20
 
 
 def make_env() -> ScriptBrowserEnv:
     return ScriptBrowserEnv(
-        headless=True,
+        headless=False,
         observation_type="accessibility_tree",
-        current_viewport_only=True,
+        current_viewport_only=False,
         viewport_size={"width": 1280, "height": 720},
         sleep_after_execution=1.0,
     )
@@ -95,12 +130,14 @@ def build_completion_context(
     task_instruction: str,
     state: GUIState,
     execution_memory: ExecutionMemory,
+    last_completion_result: CompletionResult | None,
     plan: TaskPlan,
 ) -> CompletionContext:
     return CompletionContext(
         task_instruction=task_instruction,
         current_state=state,
         action_history=execution_memory.action_history(),
+        last_completion_result=last_completion_result,
         observation_history=execution_memory.observation_history(),
         plan=plan,
     )
@@ -170,7 +207,7 @@ def update_execution_memory(
 
 def main() -> PipelineRunResult:
     
-    print_run_config()
+    #print_run_config()
 
     env = make_env()
 
@@ -208,17 +245,20 @@ def main() -> PipelineRunResult:
 
         print("Calling LLM Planner to generate high-level plan...")
         print("TASK: ", TASK_INSTRUCTION)
-        #plan = planner.plan(TASK_INSTRUCTION)
         steps=[
                 "Open the Reports menu in Magento Admin.",
-                "Navigate to the product Bestsellers report.",
-                "Set the report date range to the full year 2022.",
-                "Generate or refresh the report.",
-                "Read the first best-selling product.",
-                "Return the exact product name shown in the report.",
+                "Open Reviews by product.",
+                "Find reviews of the product Strike Endurance Tee.",
+                "Read the reviews of the product Strike Endurance Tee.",
+                "Return the reason why customers like Strike Endurance Tee."
                 ]
         plan_steps = tuple(PlanStep(index=i + 1, description=step) for i, step in enumerate(steps))
         plan = TaskPlan(task_instruction=TASK_INSTRUCTION, steps=plan_steps)
+        # plan = planner.plan(
+        #     task_instruction=TASK_INSTRUCTION,
+        #     initial_observation=state.observation_text,
+        #     initial_url=state.url,
+        # )
         print("Generated Plan:")
         print(plan.as_text())
 
@@ -230,6 +270,7 @@ def main() -> PipelineRunResult:
                 task_instruction=TASK_INSTRUCTION,
                 state=state,
                 execution_memory=execution_memory,
+                last_completion_result=controller.last_completion_result,
                 plan=plan,
             )
 
@@ -241,7 +282,7 @@ def main() -> PipelineRunResult:
                 plan=plan,
             )
             
-            print("Current Observation:", state.observation_text[:2000])
+            print("Current Observation:", state.observation_text)
             
             print("Calling DFS Controller...")
             decision = controller.next_decision(
@@ -273,7 +314,7 @@ def main() -> PipelineRunResult:
                 )
 
                 return PipelineRunResult(
-                    task_id=TASK_ID,
+                    #task_id=TASK_ID,
                     success=decision.is_success,
                     final_answer=decision.final_answer,
                     reason=decision.reason,
@@ -302,7 +343,7 @@ def main() -> PipelineRunResult:
                 )
 
         return PipelineRunResult(
-            task_id=TASK_ID,
+            #task_id=TASK_ID,
             success=False,
             final_answer=None,
             reason=(
@@ -350,10 +391,12 @@ def print_run_config():
             ensure_ascii=False,
         )
     )
-    
+
     print("Planner Prompt:")
     print(PLANNER_PROMPT)
     print("Actions Generator Prompt:")
     print(ACTIONS_PROMPT)
     print("Completion Detector Prompt:")
     print(COMPLETION_DETECTOR_PROMPT)
+
+

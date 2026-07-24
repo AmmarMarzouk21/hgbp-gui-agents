@@ -3,13 +3,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
+import time
+
 
 from online_dfs_agent.env.webarena_adapter import StepResult, WebArenaAdapter
 from online_dfs_agent.modules.actions.gui_action import GUIAction
 from online_dfs_agent.modules.controller.dfs_controller import DFSDecision, DFSDecisionType
 from online_dfs_agent.modules.memory.episode_trace import EpisodeTrace
 from online_dfs_agent.modules.state.gui_state import GUIState
-from online_dfs_agent.modules.state.state_observer import StateObserver
+from online_dfs_agent.modules.state.state_observer import (
+    StateObserver,
+    TransientObservationError,
+)
 from online_dfs_agent.modules.actions.action_binder import bind_action_to_browser
 
 class ExecutionMode(str, Enum):
@@ -83,11 +88,18 @@ class Executor:
             self.episode_trace.reset()
             self.episode_trace.add_initial_observation(observation)
 
-        state = self.state_observer.to_state(
+        state = observe_stable_state(
+            adapter=self.adapter,
+            state_observer=self.state_observer,
             observation=observation,
             info=self.adapter.last_info,
             path_actions=(),
         )
+        # state = self.state_observer.to_state(
+        #     observation=observation,
+        #     info=self.adapter.last_info,
+        #     path_actions=(),
+        # )
 
         return ExecutionResult(
             mode=ExecutionMode.RESET,
@@ -145,12 +157,20 @@ class Executor:
         path_actions = (
             decision.state.path_actions + (agent_action,)
         )
-
-        new_state = self.state_observer.to_state(
+        
+        new_state = observe_stable_state(
+            adapter=self.adapter,
+            state_observer=self.state_observer,
             observation=step_result.observation,
             info=step_result.info,
             path_actions=path_actions,
         )
+
+        # new_state = self.state_observer.to_state(
+        #     observation=step_result.observation,
+        #     info=step_result.info,
+        #     path_actions=path_actions,
+        # )
 
         self._record_episode_step(
             action=agent_action,
@@ -163,8 +183,8 @@ class Executor:
             state=new_state,
             executed_actions=(agent_action,),
             step_results=(step_result,),
-            observation=step_result.observation,
-            info=step_result.info,
+            observation=new_state.raw_observation,
+            info=new_state.metadata,
             reward=step_result.reward,
             terminated=step_result.terminated,
             truncated=step_result.truncated,
@@ -199,11 +219,19 @@ class Executor:
                 initial_observation
             )
 
-        current_state = self.state_observer.to_state(
+        current_state = observe_stable_state(
+            adapter=self.adapter,
+            state_observer=self.state_observer,
             observation=initial_observation,
             info=self.adapter.last_info,
             path_actions=(),
         )
+
+        # current_state = self.state_observer.to_state(
+        #     observation=initial_observation,
+        #     info=self.adapter.last_info,
+        #     path_actions=(),
+        # )
 
         replay_actions: list[GUIAction] = []
         step_results: list[StepResult] = []
@@ -230,11 +258,19 @@ class Executor:
             replay_actions.append(agent_action)
             step_results.append(step_result)
 
-            current_state = self.state_observer.to_state(
+            current_state = observe_stable_state(
+                adapter=self.adapter,
+                state_observer=self.state_observer,
                 observation=step_result.observation,
                 info=step_result.info,
                 path_actions=tuple(replay_actions),
             )
+
+            # current_state = self.state_observer.to_state(
+            #     observation=step_result.observation,
+            #     info=step_result.info,
+            #     path_actions=tuple(replay_actions),
+            # )
 
             self._record_episode_step(
                 action=agent_action,
@@ -293,3 +329,45 @@ class Executor:
             truncated=step_result.truncated,
             info=step_result.info,
         )
+        
+
+def observe_stable_state(
+    *,
+    adapter: WebArenaAdapter,
+    state_observer: StateObserver,
+    observation: Any,
+    info: dict[str, Any],
+    path_actions,
+    max_attempts: int = 10,
+    delay_seconds: float = 50,
+) -> GUIState:
+    current_observation = observation
+    current_info = info
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return state_observer.to_state(
+                observation=current_observation,
+                info=current_info,
+                path_actions=path_actions,
+            )
+
+        except TransientObservationError:
+            if attempt >= max_attempts:
+                break
+
+            print(
+                "Observation is busy; waiting before retry "
+                f"({attempt}/{max_attempts})..."
+            )
+
+            time.sleep(delay_seconds)
+
+            # Obtain a new accessibility observation.
+            current_observation = adapter.observe()
+            current_info = adapter.last_info
+
+    raise RuntimeError(
+        "The page remained busy after "
+        f"{max_attempts} observation attempts."
+    )

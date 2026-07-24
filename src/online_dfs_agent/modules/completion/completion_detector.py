@@ -3,13 +3,15 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from online_dfs_agent.modules.completion.completion_context import CompletionContext
 from online_dfs_agent.modules.llm.llm_client import (
     LLMClientProtocol,
     OpenAICompatibleLLMClient,
 )
+
+if TYPE_CHECKING:
+    from online_dfs_agent.modules.completion.completion_context import CompletionContext
 
 
 @dataclass(frozen=True)
@@ -68,9 +70,9 @@ class LLMCompletionDetector:
     temperature: float = 0.0
     max_tokens: int = 512
 
-    max_current_observation_chars: int = 4000
-    max_history_actions: int = 10
-    max_history_observations: int = 3
+    max_current_observation_chars: int = 25000
+    # max_history_actions: int = 10
+    max_history_observations: int = 1
 
     def detect(self, context: CompletionContext) -> CompletionResult:
         response = self.llm_client.chat(
@@ -104,8 +106,8 @@ class LLMCompletionDetector:
         High-level plan:
         {context.plan_text()}
 
-        Recent actions:
-        {context.recent_action_text(max_actions=self.max_history_actions)}
+        Last Completion Detector Result:
+        {context.last_completion_result_text()}
 
         Recent observations:
         {context.recent_observation_text(

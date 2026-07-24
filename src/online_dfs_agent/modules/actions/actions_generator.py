@@ -54,7 +54,7 @@ class LLMActionGenerator:
     temperature: float = 0.0
     max_tokens: int = 1024
 
-    max_current_observation_chars: int = 4000
+    max_current_observation_chars: int = 25000
     max_history_actions: int = 10
     max_history_observations: int = 2
     max_failed_paths: int = 5
@@ -117,9 +117,9 @@ class LLMActionGenerator:
         context: ActionGenerationContext,
         candidates: tuple[GUIAction, ...],
     ) -> str:
-        current_observation = context.current_state.observation_text[
-            -self.max_current_observation_chars:
-        ]
+        current_observation = self._truncate_observation(
+            context.current_state.observation_text
+        )
 
         return f"""
         Task:
@@ -165,10 +165,20 @@ class LLMActionGenerator:
             candidate_id = self._candidate_id(index)
             element = self._element_for_action(action, state)
 
+            if action.action_type == ActionTypes.TYPE:
+                response_rule = (
+                    "TYPE: keep ID and provide one type_rewrites entry"
+                )
+            else:
+                response_rule = (
+                    "KEEP_ID_ONLY: never include in type_rewrites"
+                )
+
             lines.append(
                 f"{candidate_id} | "
                 f"raw={action.to_raw()} | "
                 f"action_type={action.action_type.name} | "
+                f"response_rule={response_rule} | "
                 f"{self._format_element(element, state)}"
             )
 
@@ -204,25 +214,59 @@ class LLMActionGenerator:
         response: str,
         candidates: tuple[GUIAction, ...],
     ) -> list[GUIAction]:
+        """
+        Parse the LLM response while preserving the original candidate order.
+
+        There is no hard limit on the number of retained actions.
+
+        CLICK candidates:
+            Kept unchanged when their candidate ID is selected.
+
+        TYPE candidates:
+            Kept only when the LLM supplies a valid rewrite for the same
+            candidate ID, element ID, and Enter flag.
+        """
+
         try:
             data = self._parse_json(response)
-        except ValueError:
+        except ValueError as exc:
+            print(
+                "Could not parse action-generator response:",
+                exc,
+            )
             return []
 
-        raw_keep_ids = data.get("keep_candidate_ids", [])
-        raw_type_rewrites = data.get("type_rewrites", {})
+        raw_keep_ids = data.get(
+            "keep_candidate_ids",
+            [],
+        )
+        raw_type_rewrites = data.get(
+            "type_rewrites",
+            {},
+        )
 
         if not isinstance(raw_keep_ids, list):
+            print(
+                "keep_candidate_ids must be a list."
+            )
             return []
 
         if not isinstance(raw_type_rewrites, dict):
+            print(
+                "type_rewrites must be an object."
+            )
             raw_type_rewrites = {}
 
         candidate_by_id: dict[str, GUIAction] = {
             self._candidate_id(index): candidate
-            for index, candidate in enumerate(candidates, start=1)
+            for index, candidate in enumerate(
+                candidates,
+                start=1,
+            )
         }
 
+        # Validate the selected candidate IDs.
+        # A set also removes duplicate IDs returned by the model.
         keep_ids: set[str] = set()
 
         for item in raw_keep_ids:
@@ -231,14 +275,16 @@ class LLMActionGenerator:
 
             candidate_id = item.strip().upper()
 
-            if candidate_id in candidate_by_id:
-                keep_ids.add(candidate_id)
-            else:
+            if candidate_id not in candidate_by_id:
                 print(
                     "Invalid candidate ID returned by LLM:",
                     item,
                 )
+                continue
 
+            keep_ids.add(candidate_id)
+
+        # Validate rewritten TYPE actions.
         type_rewrites: dict[str, GUIAction] = {}
 
         for raw_candidate_id, raw_action in raw_type_rewrites.items():
@@ -246,6 +292,10 @@ class LLMActionGenerator:
                 continue
 
             candidate_id = raw_candidate_id.strip().upper()
+
+            # Ignore rewrites for candidates the model did not keep.
+            if candidate_id not in keep_ids:
+                continue
 
             candidate = candidate_by_id.get(candidate_id)
 
@@ -256,14 +306,15 @@ class LLMActionGenerator:
                 )
                 continue
 
-            if not isinstance(raw_action, str):
-                continue
-
+            # Only TYPE candidates may have type rewrites.
             if candidate.action_type != ActionTypes.TYPE:
                 print(
-                    "Type rewrite was provided for a non-type candidate:",
+                    "Ignoring type rewrite for non-type candidate:",
                     candidate_id,
                 )
+                continue
+
+            if not isinstance(raw_action, str):
                 continue
 
             rewritten_action = self._parse_type_rewrite(
@@ -284,23 +335,37 @@ class LLMActionGenerator:
                 continue
 
             if len(rewritten_action.text) > TYPING_MAX_LENGTH:
+                print(
+                    "Type rewrite exceeds maximum text length:",
+                    candidate_id,
+                )
                 continue
 
+            # The rewrite may replace only the dummy text.
+            # It must preserve the element ID and Enter flag.
             if (
                 self._type_action_key(candidate)
                 != self._type_action_key(rewritten_action)
             ):
                 print(
-                    "Type rewrite changed the target element:",
+                    "Type rewrite changed the target element "
+                    "or Enter flag:",
                     candidate_id,
                 )
                 continue
 
-            type_rewrites[candidate_id] = rewritten_action
+            type_rewrites[candidate_id] = (
+                rewritten_action
+            )
 
-        kept: list[GUIAction] = []
+        kept_actions: list[GUIAction] = []
 
-        for index, candidate in enumerate(candidates, start=1):
+        # Iterate over candidates, not the LLM response.
+        # This preserves the original candidate ordering.
+        for index, candidate in enumerate(
+            candidates,
+            start=1,
+        ):
             candidate_id = self._candidate_id(index)
 
             if candidate_id not in keep_ids:
@@ -311,15 +376,21 @@ class LLMActionGenerator:
                     candidate_id
                 )
 
+                # Do not return a TYPE action containing dummy text.
                 if rewritten_action is None:
+                    print(
+                        "Selected TYPE candidate has no valid rewrite:",
+                        candidate_id,
+                    )
                     continue
 
-                kept.append(rewritten_action)
+                kept_actions.append(rewritten_action)
                 continue
 
-            kept.append(candidate)
+            # CLICK and other non-TYPE candidates are retained unchanged.
+            kept_actions.append(candidate)
 
-        return kept
+        return kept_actions
 
     def _parse_type_rewrite(
         self,
@@ -462,6 +533,24 @@ class LLMActionGenerator:
             f"children={children_text}"
         )
 
+
+    def _truncate_observation(
+        self,
+        observation: str,
+    ) -> str:
+        max_chars = self.max_current_observation_chars
+
+        if len(observation) <= max_chars:
+            return observation
+
+        head_size = max_chars // 2
+        tail_size = max_chars - head_size
+
+        return (
+            observation[:head_size]
+            + "\n\n...[middle of observation omitted]...\n\n"
+            + observation[-tail_size:]
+        )
     
     @staticmethod
     def _candidate_id(index: int) -> str:
@@ -470,35 +559,48 @@ class LLMActionGenerator:
     
 
 ACTIONS_PROMPT = """
+Return JSON only using this exact schema but not values:
 
-Return JSON only using this exact schema.
-
-{{
-"keep_candidate_ids": [],
-"type_rewrites": {{}},
-}}
+{
+  "keep_candidate_ids": [
+    "A0001"
+  ],
+  "type_rewrites": {
+    "A0002": "type [19] [input text] [0]"
+  }
+}
 
 Meaning:
-- keep_candidate_ids: opaque candidate IDs to keep, such as "A0009".
-- type_rewrites: object mapping candidate IDs to rewritten type actions.
+- keep_candidate_ids is an unordered set of plausible candidate IDs.
+- type_rewrites contains replacement text only for TYPE candidates.
 
 Rules:
+- Do not rank the selected candidates.
 - Candidate IDs must come exactly from the Candidate actions list.
-- Candidate IDs have the format A0001, A0002, A0003, and so on.
+- Candidate IDs use the format A0001, A0002, A0003, and so on.
 - Never return accessibility element IDs such as 11, 37, or [11].
-- Never return numeric positions.
-- Return only opaque candidate IDs such as "A0009".
-- For click actions, include only the candidate ID.
-- For type actions, include the candidate ID in keep_candidate_ids and
-map that same candidate ID to the rewritten action in type_rewrites.
-- Type rewrite format must be: type [element_id] [text] [0 or 1].
-- Use enter flag [0] for normal form fields.
-- Do not use enter flag [1] unless the task explicitly requires pressing Enter.
+- Never return numeric candidate positions.
+- For CLICK candidates, add only the candidate ID to keep_candidate_ids.
+- Never add CLICK candidates to type_rewrites.
+- For TYPE candidates, add the candidate ID to keep_candidate_ids and add
+  exactly one entry for the same ID in type_rewrites.
+- Never combine click and type into one action.
+- A type rewrite must contain exactly:
+  type [element_id] [text] [0 or 1]
+- For a type rewrite, preserve the original element ID and Enter flag.
+- Replace only the dummy text.
+- For each selected TYPE candidate, generate the actual text required by the
+  current task and page.
+- Never output generic placeholder text.
+- Never output any of these literal values in TYPE rewrites:
+  "dummy", "search text", "text", "query", "input text".
+- Use Enter flag 1 only for a search field, otherwise use 0.
 - Do not type into a field that already contains the required value.
-- Keep only actions that could be related to the task or subtasks.
-- Remove actions that are clearly not related to the task or subtasks.
-- Remove actions that clearly make no sense.
+- Keep actions related to the task, subtasks, or immediate navigation.
+- Remove clearly irrelevant actions.
+- Remove obvious no-op actions.
+- Do not copy schema placeholders.
+- Return an empty list only when no candidate can plausibly make progress.
 - No markdown.
 - No explanation outside JSON.
-        
-"""
+""".strip()
