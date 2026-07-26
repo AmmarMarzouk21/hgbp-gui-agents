@@ -70,7 +70,7 @@ class LLMCompletionDetector:
     temperature: float = 0.0
     max_tokens: int = 512
 
-    max_current_observation_chars: int = 25000
+    max_current_observation_chars: int = 35000
     # max_history_actions: int = 10
     max_history_observations: int = 1
 
@@ -95,7 +95,7 @@ class LLMCompletionDetector:
             "classifying, or combining visible facts do not require another GUI action; "
             "perform those operations yourself. "
             "The high-level plan is advisory and is not a mandatory checklist. "
-            "Judge completion from the original task, not merely from whether every "
+            "Judge completion from the original main task, not merely from whether every "
             "plan step appears completed. "
             "Do not decide based only on the page type. A search-results page, table, "
             "details page, confirmation page, or form may or may not satisfy the task. "
@@ -105,11 +105,11 @@ class LLMCompletionDetector:
 
     def _user_prompt(self, context: CompletionContext) -> str:
         current_observation = context.current_state.observation_text[
-            -self.max_current_observation_chars :
+            :self.max_current_observation_chars
         ]
 
         return f"""
-        Task:
+        Main Task:
         {context.task_instruction}
 
         High-level plan:
@@ -141,9 +141,16 @@ class LLMCompletionDetector:
     ) -> CompletionResult:
         data = self._parse_json(response)
 
-        is_complete = bool(
-            data.get("is_complete", False)
-        )
+        raw_is_complete = data.get("is_complete")
+
+        if not isinstance(raw_is_complete, bool):
+            raise ValueError(
+                "Completion response field 'is_complete' "
+                "must be a JSON boolean."
+            )
+
+        is_complete = raw_is_complete
+        
         confidence = self._parse_confidence(
             data.get("confidence", 0.0)
         )
@@ -226,7 +233,7 @@ Determine whether the original user task is already satisfied.
 
 Completion principle:
 - Return is_complete=true when the available observed evidence is sufficient
-  to fulfill the original task and no further GUI interaction is necessary.
+  to fulfill the original main task and no further GUI interaction is necessary.
 - Return is_complete=false when a required fact, result, confirmation, or
   action outcome is still missing.
 - Do not require an additional GUI action merely to analyze, summarize,

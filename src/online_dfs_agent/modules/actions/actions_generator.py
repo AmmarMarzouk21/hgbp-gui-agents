@@ -54,7 +54,7 @@ class LLMActionGenerator:
     temperature: float = 0.0
     max_tokens: int = 1024
 
-    max_current_observation_chars: int = 25000
+    max_current_observation_chars: int = 35000
     max_history_actions: int = 10
     max_history_observations: int = 2
     max_failed_paths: int = 5
@@ -1000,7 +1000,7 @@ class LLMActionGenerator:
         if len(observation) <= max_chars:
             return observation
 
-        head_size = max_chars // 2
+        head_size = max_chars * 2 // 3 
         tail_size = max_chars - head_size
 
         return (

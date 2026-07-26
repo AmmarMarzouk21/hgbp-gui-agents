@@ -23,10 +23,10 @@ class LLMPlanner:
     """
 
     llm_client: LLMClientProtocol = field(default_factory=OpenAICompatibleLLMClient)
-    max_steps: int = 8
+    max_steps: int = 4
     temperature: float = 0.0
     max_tokens: int = 512
-    max_observation_chars: int = 6000
+    max_observation_chars: int = 25000
 
     def plan(
         self,
@@ -65,6 +65,11 @@ class LLMPlanner:
         return (
             "You are the planner module of a GUI agent. "
             "Your job is to decompose the user task into high-level substeps. "
+            "The substeps will be later used to guide suitable GUI actions. "
+            "Substeps should be short, simple, and high-level. "
+            "Substeps should describe the task in the simplest way, no complications needed. "
+            "Include only steps directly required to satisfy the original task. "
+            "Do not invent additional evidence sources or analyses that the user did not request. "
             "You may use the initial webpage observation to understand the website context, "
             "for example whether the agent starts on a login page, dashboard, product page, "
             "search page, or form page. "
@@ -177,6 +182,11 @@ Rules:
 - Use the initial webpage observation only to understand the starting context.
 - Each substep should be short.
 - Each substep should describe what needs to be achieved, not how to click it.
+- Use as few steps as necessary, normally 2 to 4.
+- Include only steps directly required to satisfy the original task.
+- Substeps should describe the task in the simplest way, no complications needed.
+- Do not invent additional evidence sources or analyses that the user did not request.
+- Prefer the shortest plausible path to sufficient evidence.
 - Do not output concrete GUI actions.
 - Do not mention element IDs.
 - Do not overcomplicate the substeps. 
