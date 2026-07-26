@@ -4,25 +4,23 @@ import hashlib
 import re
 from typing import Any
 
-from online_dfs_agent.modules.state.gui_state import GUIState, GUIElement
 from online_dfs_agent.modules.actions.gui_action import GUIAction
+from online_dfs_agent.modules.state.gui_state import GUIElement, GUIState
 
 
-class TransientObservationError(RuntimeError):
-    """
-    Raised when WebArena returns an accessibility snapshot while the page
-    is still loading or updating.
-    """
 
 class StateObserver:
     """
-    Converts WebArena observations into GUIState objects.
+    Convert WebArena observations into GUIState objects.
 
-    Responsibilities:
-    - extract readable observation text
-    - normalize observation text
-    - compute a stable state_id
-    - extract useful metadata such as URL, title, and element IDs
+    The full observation is preserved for:
+    - LLM context
+    - element extraction
+    - action binding
+
+    Only canonical_text is cleaned before computing state_id.
+    This prevents transient browser metadata such as busy and focus flags
+    from creating unnecessary DFS states.
     """
 
     def __init__(
@@ -30,16 +28,12 @@ class StateObserver:
         hash_size: int = 16,
         strip_element_ids_from_state_id: bool = True,
         strip_focus_flags: bool = True,
-        reject_busy_observations: bool = False,
     ):
         self.hash_size = hash_size
         self.strip_element_ids_from_state_id = (
             strip_element_ids_from_state_id
         )
         self.strip_focus_flags = strip_focus_flags
-        self.reject_busy_observations = (
-            reject_busy_observations
-        )
 
     def to_state(
         self,
@@ -52,17 +46,6 @@ class StateObserver:
         raw_observation_text = self._extract_observation_text(
             observation
         )
-
-        if (
-            self.reject_busy_observations
-            and self._is_transient_observation(
-                raw_observation_text
-            )
-        ):
-            raise TransientObservationError(
-                "The accessibility tree is still busy/loading. "
-                "Request another observation before creating a GUIState."
-            )
 
         (
             observation_text,
@@ -111,10 +94,15 @@ class StateObserver:
         url: str | None,
     ) -> str:
         payload = f"url={url or ''}\n{canonical_text}"
-        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(
+            payload.encode("utf-8")
+        ).hexdigest()
         return digest[: self.hash_size]
 
-    def _extract_observation_text(self, observation: Any) -> str:
+    def _extract_observation_text(
+        self,
+        observation: Any,
+    ) -> str:
         if isinstance(observation, str):
             return observation
 
@@ -137,10 +125,11 @@ class StateObserver:
             if parts:
                 return "\n".join(parts)
 
-            # Avoid converting screenshots / image arrays into huge strings.
+            # Avoid converting screenshots or image arrays into
+            # extremely large strings.
             fallback_parts: list[str] = []
 
-            for key, value in observation.items():
+            for value in observation.values():
                 if isinstance(value, str) and value.strip():
                     fallback_parts.append(value)
 
@@ -152,22 +141,55 @@ class StateObserver:
         self,
         text: str,
     ) -> str:
+        """
+        Build the representation used only for state hashing.
+
+        The original observation_text remains unchanged and continues to
+        contain all element IDs and browser metadata needed by the LLM and
+        action binder.
+        """
         lines: list[str] = []
 
-        for line in text.splitlines():
-            line = line.strip()
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
 
             if not line:
                 continue
 
             line = re.sub(r"\s+", " ", line)
 
+            # Chromium/WebArena can expose a changing or malformed tab index
+            # for the same page:
+            #
+            #   Tab 0 (current): Magento Admin
+            #   Tab 1 (current): Magento Admin
+            #   Tab {idx} (current): Magento Admin
+            #
+            # The tab number is not meaningful for DFS state identity.
+            line = re.sub(
+                r"^Tab\s+(?:\d+|\{idx\})"
+                r"(\s+\(current\))?:",
+                r"Tab\1:",
+                line,
+                flags=re.IGNORECASE,
+            )
+
             if self.strip_focus_flags:
                 line = re.sub(
-                    r"\s*focused:\s*(True|False)",
+                    r"\s*focused:\s*(?:True|False)",
                     "",
                     line,
+                    flags=re.IGNORECASE,
                 )
+
+            # Magento may leave busy=1 permanently even when the page is
+            # fully usable. Busy therefore must not affect state identity.
+            line = re.sub(
+                r"\s*busy:\s*(?:0|1|True|False)",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            )
 
             if self.strip_element_ids_from_state_id:
                 line = re.sub(
@@ -175,6 +197,17 @@ class StateObserver:
                     "[ID] ",
                     line,
                 )
+
+            # Remove only standalone loading indicators. Do not remove a line
+            # that contains meaningful information in addition to "Loading".
+            if re.fullmatch(
+                r"(?:\[ID\]\s+)?"
+                r"(?:StaticText|generic|status|alert)?\s*"
+                r"'?Loading(?:\.\.\.)?'?",
+                line,
+                flags=re.IGNORECASE,
+            ):
+                continue
 
             # Chromium may alternate between semantic and layout-table roles
             # for the same visible table cell.
@@ -203,7 +236,8 @@ class StateObserver:
 
             line = re.sub(r"\s+", " ", line).strip()
 
-            lines.append(line)
+            if line:
+                lines.append(line)
 
         return "\n".join(lines)
 
@@ -211,11 +245,19 @@ class StateObserver:
         self,
         info: dict[str, Any] | None,
     ) -> str | None:
-        return info["page"].url if info and "page" in info else None
+        if not info or "page" not in info:
+            return None
 
-    def _extract_title(self, observation_text: str) -> str | None:
+        page = info["page"]
+        return getattr(page, "url", None)
+
+    def _extract_title(
+        self,
+        observation_text: str,
+    ) -> str | None:
         tab_match = re.search(
-            r"Tab\s+\d+\s+\(current\):\s*(.+)",
+            r"Tab\s+(?:\d+|\{idx\})"
+            r"\s+\(current\):\s*(.+)",
             observation_text,
         )
 
@@ -232,37 +274,56 @@ class StateObserver:
 
         return None
 
-    def _extract_element_ids(self, observation_text: str) -> tuple[int, ...]:
+    def _extract_element_ids(
+        self,
+        observation_text: str,
+    ) -> tuple[int, ...]:
         ids: list[int] = []
 
-        for match in re.finditer(r"^\s*\[(\d+)\]", observation_text, re.MULTILINE):
+        for match in re.finditer(
+            r"^\s*\[(\d+)\]",
+            observation_text,
+            re.MULTILINE,
+        ):
             ids.append(int(match.group(1)))
 
         return tuple(ids)
-    
-    def _extract_element_name(self, text: str) -> str:
+
+    def _extract_element_name(
+        self,
+        text: str,
+    ) -> str:
         match = re.search(r"'([^']*)'", text)
 
         if match:
             return match.group(1)
 
         return ""
-        
-    def _parse_elements(self, observation_text: str) -> dict[int, GUIElement]:
+
+    def _parse_elements(
+        self,
+        observation_text: str,
+    ) -> dict[int, GUIElement]:
         elements: dict[int, GUIElement] = {}
-        stack: list[tuple[int, int]] = []  # (depth, element_id)
+        stack: list[tuple[int, int]] = []
         children: dict[int, list[int]] = {}
 
         for line in observation_text.splitlines():
             match = re.match(
-                r"^(\s*)\[(\d+)\]\s+([A-Za-z0-9_]+)\s*(.*)$",
+                r"^(\s*)\[(\d+)\]\s+"
+                r"([A-Za-z0-9_]+)\s*(.*)$",
                 line,
             )
 
             if not match:
                 continue
 
-            indent, element_id_text, role, rest = match.groups()
+            (
+                indent,
+                element_id_text,
+                role,
+                rest,
+            ) = match.groups()
 
             element_id = int(element_id_text)
             depth = len(indent)
@@ -271,7 +332,11 @@ class StateObserver:
             while stack and stack[-1][0] >= depth:
                 stack.pop()
 
-            parent_id = stack[-1][1] if stack else None
+            parent_id = (
+                stack[-1][1]
+                if stack
+                else None
+            )
 
             element = GUIElement(
                 element_id=element_id,
@@ -285,16 +350,20 @@ class StateObserver:
             elements[element_id] = element
 
             if parent_id is not None:
-                children.setdefault(parent_id, []).append(element_id)
+                children.setdefault(
+                    parent_id,
+                    [],
+                ).append(element_id)
 
             stack.append((depth, element_id))
 
         for element_id, child_ids in children.items():
-            elements[element_id].children_ids = tuple(child_ids)
+            elements[element_id].children_ids = tuple(
+                child_ids
+            )
 
         return elements
-    
-    
+
     def _replace_browser_ids_with_agent_ids(
         self,
         text: str,
@@ -327,13 +396,19 @@ class StateObserver:
                 normalized_lines.append(line)
                 continue
 
-            indent, browser_id_text, remainder = match.groups()
+            (
+                indent,
+                browser_id_text,
+                remainder,
+            ) = match.groups()
 
             browser_id = int(browser_id_text)
             agent_id = next_agent_id
             next_agent_id += 1
 
-            browser_id_by_agent_id[agent_id] = browser_id
+            browser_id_by_agent_id[
+                agent_id
+            ] = browser_id
 
             normalized_lines.append(
                 f"{indent}[{agent_id}]{remainder}"
@@ -342,26 +417,4 @@ class StateObserver:
         return (
             "\n".join(normalized_lines),
             browser_id_by_agent_id,
-        )
-        
-    @staticmethod
-    def _is_transient_observation(
-        observation_text: str,
-    ) -> bool:
-        """
-        Detect accessibility snapshots captured while the page is still
-        loading or updating.
-
-        Examples:
-            RootWebArea 'Dashboard' busy: 1
-            RootWebArea 'Dashboard' busy: True
-        """
-
-        return (
-            re.search(
-                r"\bbusy:\s*(?:1|True)\b",
-                observation_text,
-                flags=re.IGNORECASE,
-            )
-            is not None
         )

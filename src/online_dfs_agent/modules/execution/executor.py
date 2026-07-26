@@ -3,19 +3,23 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
-import time
 
-
-from online_dfs_agent.env.webarena_adapter import StepResult, WebArenaAdapter
+from online_dfs_agent.env.webarena_adapter import (
+    StepResult,
+    WebArenaAdapter,
+)
+from online_dfs_agent.modules.actions.action_binder import (
+    bind_action_to_browser,
+)
 from online_dfs_agent.modules.actions.gui_action import GUIAction
-from online_dfs_agent.modules.controller.dfs_controller import DFSDecision, DFSDecisionType
+from online_dfs_agent.modules.controller.dfs_controller import (
+    DFSDecision,
+    DFSDecisionType,
+)
 from online_dfs_agent.modules.memory.episode_trace import EpisodeTrace
 from online_dfs_agent.modules.state.gui_state import GUIState
-from online_dfs_agent.modules.state.state_observer import (
-    StateObserver,
-    TransientObservationError,
-)
-from online_dfs_agent.modules.actions.action_binder import bind_action_to_browser
+from online_dfs_agent.modules.state.state_observer import StateObserver
+
 
 class ExecutionMode(str, Enum):
     RESET = "reset"
@@ -58,12 +62,12 @@ class ExecutionResult:
 @dataclass
 class Executor:
     """
-    Applies DFS decisions to the WebArena environment.
+    Apply DFS decisions to the WebArena environment.
 
     Responsibilities:
-    - reset task environment
+    - reset the task environment
     - execute one EXPLORE action
-    - reset-and-replay for BACKTRACK
+    - reset and replay for BACKTRACK
     - return the resulting GUIState
     """
 
@@ -81,25 +85,21 @@ class Executor:
         Reset the task and return the initial GUIState.
         Use this once at the beginning of a run.
         """
-
-        observation = self.adapter.reset(self.task_config_path)
+        observation = self.adapter.reset(
+            self.task_config_path
+        )
 
         if self.episode_trace is not None:
             self.episode_trace.reset()
-            self.episode_trace.add_initial_observation(observation)
+            self.episode_trace.add_initial_observation(
+                observation
+            )
 
-        state = observe_stable_state(
-            adapter=self.adapter,
-            state_observer=self.state_observer,
+        state = self.state_observer.to_state(
             observation=observation,
             info=self.adapter.last_info,
             path_actions=(),
         )
-        # state = self.state_observer.to_state(
-        #     observation=observation,
-        #     info=self.adapter.last_info,
-        #     path_actions=(),
-        # )
 
         return ExecutionResult(
             mode=ExecutionMode.RESET,
@@ -111,11 +111,13 @@ class Executor:
             truncated=self.adapter.truncated,
         )
 
-    def execute(self, decision: DFSDecision) -> ExecutionResult:
+    def execute(
+        self,
+        decision: DFSDecision,
+    ) -> ExecutionResult:
         """
         Apply a DFSDecision and return the resulting GUIState.
         """
-
         if decision.decision_type == DFSDecisionType.EXPLORE:
             return self._execute_explore(decision)
 
@@ -155,22 +157,15 @@ class Executor:
 
         # Store the stable agent action, not the temporary browser action.
         path_actions = (
-            decision.state.path_actions + (agent_action,)
+            decision.state.path_actions
+            + (agent_action,)
         )
-        
-        new_state = observe_stable_state(
-            adapter=self.adapter,
-            state_observer=self.state_observer,
+
+        new_state = self.state_observer.to_state(
             observation=step_result.observation,
             info=step_result.info,
             path_actions=path_actions,
         )
-
-        # new_state = self.state_observer.to_state(
-        #     observation=step_result.observation,
-        #     info=step_result.info,
-        #     path_actions=path_actions,
-        # )
 
         self._record_episode_step(
             action=agent_action,
@@ -219,19 +214,11 @@ class Executor:
                 initial_observation
             )
 
-        current_state = observe_stable_state(
-            adapter=self.adapter,
-            state_observer=self.state_observer,
+        current_state = self.state_observer.to_state(
             observation=initial_observation,
             info=self.adapter.last_info,
             path_actions=(),
         )
-
-        # current_state = self.state_observer.to_state(
-        #     observation=initial_observation,
-        #     info=self.adapter.last_info,
-        #     path_actions=(),
-        # )
 
         replay_actions: list[GUIAction] = []
         step_results: list[StepResult] = []
@@ -258,19 +245,11 @@ class Executor:
             replay_actions.append(agent_action)
             step_results.append(step_result)
 
-            current_state = observe_stable_state(
-                adapter=self.adapter,
-                state_observer=self.state_observer,
+            current_state = self.state_observer.to_state(
                 observation=step_result.observation,
                 info=step_result.info,
                 path_actions=tuple(replay_actions),
             )
-
-            # current_state = self.state_observer.to_state(
-            #     observation=step_result.observation,
-            #     info=step_result.info,
-            #     path_actions=tuple(replay_actions),
-            # )
 
             self._record_episode_step(
                 action=agent_action,
@@ -296,11 +275,13 @@ class Executor:
             truncated=self.adapter.truncated,
         )
 
-    def _no_op(self, decision: DFSDecision) -> ExecutionResult:
+    def _no_op(
+        self,
+        decision: DFSDecision,
+    ) -> ExecutionResult:
         """
-        DONE_SUCCESS / DONE_FAILURE do not execute environment actions.
+        DONE_SUCCESS and DONE_FAILURE do not execute environment actions.
         """
-
         return ExecutionResult(
             mode=ExecutionMode.NO_OP,
             decision=decision,
@@ -329,45 +310,3 @@ class Executor:
             truncated=step_result.truncated,
             info=step_result.info,
         )
-        
-
-def observe_stable_state(
-    *,
-    adapter: WebArenaAdapter,
-    state_observer: StateObserver,
-    observation: Any,
-    info: dict[str, Any],
-    path_actions,
-    max_attempts: int = 10,
-    delay_seconds: float = 50,
-) -> GUIState:
-    current_observation = observation
-    current_info = info
-
-    for attempt in range(1, max_attempts + 1):
-        try:
-            return state_observer.to_state(
-                observation=current_observation,
-                info=current_info,
-                path_actions=path_actions,
-            )
-
-        except TransientObservationError:
-            if attempt >= max_attempts:
-                break
-
-            print(
-                "Observation is busy; waiting before retry "
-                f"({attempt}/{max_attempts})..."
-            )
-
-            time.sleep(delay_seconds)
-
-            # Obtain a new accessibility observation.
-            current_observation = adapter.observe()
-            current_info = adapter.last_info
-
-    raise RuntimeError(
-        "The page remained busy after "
-        f"{max_attempts} observation attempts."
-    )

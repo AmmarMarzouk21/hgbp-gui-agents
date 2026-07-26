@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from browser_env import ScriptBrowserEnv
+
+from online_dfs_agent.env.webarena_adapter import WebArenaAdapter
+from online_dfs_agent.modules.actions.action_generator_context import (
+    ActionGenerationContext,
+)
+from online_dfs_agent.modules.actions.actions_generator import (
+    ActionGeneratorProtocol,
+    LLMActionGenerator,
+)
+from online_dfs_agent.modules.completion.completion_context import (
+    CompletionContext,
+)
+from online_dfs_agent.modules.completion.completion_detector import (
+    CompletionDetectorProtocol,
+    CompletionResult,
+    LLMCompletionDetector,
+)
+from online_dfs_agent.modules.controller.dfs_controller import OnlineDFSController
+from online_dfs_agent.modules.execution.executor import (
+    ExecutionMode,
+    ExecutionResult,
+    Executor,
+)
+from online_dfs_agent.modules.memory.episode_trace import EpisodeTrace
+from online_dfs_agent.modules.memory.execution_memory import ExecutionMemory
+from online_dfs_agent.modules.planning.planner import LLMPlanner
+from online_dfs_agent.modules.planning.task_plan import TaskPlan
+from online_dfs_agent.modules.state.gui_state import GUIState
+from online_dfs_agent.modules.state.state_observer import StateObserver
+
+
+@dataclass(frozen=True)
+class PipelineRunConfig:
+    task_config_path: str
+    task_instruction: str
+    max_dfs_decisions: int = 50
+    task_id: int | None = None
+    print_observations: bool = True
+
+
+@dataclass(frozen=True)
+class PipelineRunResult:
+    task_id: int | None
+    success: bool
+    final_answer: str | None
+    reason: str
+    decisions: int
+    final_state_id: str
+    final_url: str | None
+
+
+def build_completion_context(
+    *,
+    task_instruction: str,
+    state: GUIState,
+    execution_memory: ExecutionMemory,
+    last_completion_result: CompletionResult | None,
+    plan: TaskPlan,
+) -> CompletionContext:
+    return CompletionContext(
+        task_instruction=task_instruction,
+        current_state=state,
+        action_history=execution_memory.action_history(),
+        observation_history=execution_memory.observation_history(),
+        last_completion_result=last_completion_result,
+        plan=plan,
+    )
+
+
+def build_action_generation_context(
+    *,
+    task_instruction: str,
+    state: GUIState,
+    execution_memory: ExecutionMemory,
+    controller: OnlineDFSController,
+    plan: TaskPlan,
+) -> ActionGenerationContext:
+    return ActionGenerationContext(
+        task_instruction=task_instruction,
+        current_state=state,
+        action_history=execution_memory.action_history(),
+        observation_history=execution_memory.observation_history(),
+        plan=plan,
+        failed_paths=tuple(controller.failure_memory.failed_paths),
+    )
+
+
+def update_execution_memory(
+    *,
+    execution_memory: ExecutionMemory,
+    execution_result: ExecutionResult,
+) -> None:
+    """Keep ExecutionMemory synchronized with the current real path."""
+    if execution_result.mode == ExecutionMode.RESET:
+        execution_memory.reset()
+        execution_memory.add_state(execution_result.state)
+        return
+
+    if execution_result.mode == ExecutionMode.EXPLORE:
+        for action in execution_result.executed_actions:
+            execution_memory.add_action(action)
+        execution_memory.add_state(execution_result.state)
+        return
+
+    if execution_result.mode == ExecutionMode.BACKTRACK_REPLAY:
+        execution_memory.reset()
+        for action in execution_result.executed_actions:
+            execution_memory.add_action(action)
+        execution_memory.add_state(execution_result.state)
+        return
+
+    if execution_result.mode == ExecutionMode.NO_OP:
+        return
+
+    raise ValueError(f"Unknown execution mode: {execution_result.mode}")
+
+
+def run_pipeline(
+    *,
+    env: ScriptBrowserEnv,
+    config: PipelineRunConfig,
+    plan: TaskPlan | None = None,
+    planner: LLMPlanner | None = None,
+    completion_detector: CompletionDetectorProtocol | None = None,
+    action_generator: ActionGeneratorProtocol | None = None,
+) -> PipelineRunResult:
+    """
+    Run one WebArena task using the current online DFS pipeline.
+
+    Supply a plan for controlled experiments. When plan is None, the LLM
+    planner creates one from the initial state.
+    """
+    adapter = WebArenaAdapter(env)
+    observer = StateObserver()
+    episode_trace = EpisodeTrace()
+    execution_memory = ExecutionMemory()
+
+    planner = planner or LLMPlanner()
+    completion_detector = completion_detector or LLMCompletionDetector()
+    action_generator = action_generator or LLMActionGenerator()
+
+    controller = OnlineDFSController(
+        completion_detector=completion_detector,
+        action_generator=action_generator,
+    )
+
+    executor = Executor(
+        adapter=adapter,
+        state_observer=observer,
+        task_config_path=config.task_config_path,
+        episode_trace=episode_trace,
+    )
+
+    try:
+        print("Starting full pipeline run...")
+
+        reset_result = executor.reset_to_initial_state()
+        update_execution_memory(
+            execution_memory=execution_memory,
+            execution_result=reset_result,
+        )
+        state = reset_result.state
+
+        if plan is None:
+            print("Calling LLM Planner to generate high-level plan...")
+            plan = planner.plan(
+                task_instruction=config.task_instruction,
+                initial_observation=state.observation_text,
+                initial_url=state.url,
+            )
+        else:
+            print("Using supplied high-level plan...")
+
+        print("TASK:", config.task_instruction)
+        print("Generated Plan:")
+        print(plan.as_text())
+
+        for decision_index in range(1, config.max_dfs_decisions + 1):
+            print("=" * 100)
+            print(f"\n--- DFS Decision {decision_index} ---")
+            print("=" * 100)
+
+            if config.print_observations:
+                print("Current Observation:", state.observation_text)
+
+            completion_context = build_completion_context(
+                task_instruction=config.task_instruction,
+                state=state,
+                execution_memory=execution_memory,
+                last_completion_result=controller.last_completion_result,
+                plan=plan,
+            )
+
+            action_generation_context = build_action_generation_context(
+                task_instruction=config.task_instruction,
+                state=state,
+                execution_memory=execution_memory,
+                controller=controller,
+                plan=plan,
+            )
+
+            print("Calling DFS Controller...")
+            decision = controller.next_decision(
+                state=state,
+                completion_context=completion_context,
+                action_generator_context=action_generation_context,
+            )
+
+            print("DFS Decision Type:", decision.decision_type)
+            print(
+                "DFS Decision Action:",
+                decision.action.to_raw() if decision.action else None,
+            )
+            print("DFS Decision is_done:", decision.is_done)
+            print(
+                "DFS Decision Target State ID:",
+                decision.target_state.state_id if decision.target_state else None,
+            )
+
+            if decision.is_done:
+                print(
+                    "DFS Controller indicates the task is done. "
+                    "Stopping execution."
+                )
+                return PipelineRunResult(
+                    task_id=config.task_id,
+                    success=decision.is_success,
+                    final_answer=decision.final_answer,
+                    reason=decision.reason,
+                    decisions=decision_index,
+                    final_state_id=state.state_id,
+                    final_url=state.url,
+                )
+
+            print("Executing DFS Decision...")
+            execution_result = executor.execute(decision)
+            print("Execution Result Mode:", execution_result.mode)
+
+            update_execution_memory(
+                execution_memory=execution_memory,
+                execution_result=execution_result,
+            )
+            state = execution_result.state
+
+            if execution_result.done:
+                return PipelineRunResult(
+                    task_id=config.task_id,
+                    success=False,
+                    final_answer=None,
+                    reason=(
+                        "WebArena environment terminated or truncated "
+                        "before controller completion"
+                    ),
+                    decisions=decision_index,
+                    final_state_id=state.state_id,
+                    final_url=state.url,
+                )
+
+        return PipelineRunResult(
+            task_id=config.task_id,
+            success=False,
+            final_answer=None,
+            reason=(
+                "Maximum DFS decisions reached: "
+                f"{config.max_dfs_decisions}"
+            ),
+            decisions=config.max_dfs_decisions,
+            final_state_id=state.state_id,
+            final_url=state.url,
+        )
+    finally:
+        adapter.close()
