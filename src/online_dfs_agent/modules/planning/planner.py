@@ -5,28 +5,64 @@ import re
 import textwrap
 from dataclasses import dataclass, field
 
-from online_dfs_agent.modules.llm.llm_client import LLMClientProtocol, OpenAICompatibleLLMClient
-from online_dfs_agent.modules.planning.task_plan import PlanStep, TaskPlan
+from online_dfs_agent.modules.llm.llm_client import (
+    LLMClientProtocol,
+    OpenAICompatibleLLMClient,
+)
+from online_dfs_agent.modules.planning.task_plan import (
+    PlanStep,
+    TaskPlan,
+)
+
+
+IMPORTANT_ELEMENT_ROLES = {
+    "rootwebarea",
+    "heading",
+    "navigation",
+    "menubar",
+    "menu",
+    "menuitem",
+    "toolbar",
+    "link",
+    "button",
+    "textbox",
+    "searchbox",
+    "combobox",
+    "listbox",
+    "option",
+    "checkbox",
+    "radio",
+    "spinbutton",
+    "tab",
+    "tabpanel",
+    "treeitem",
+    "form",
+    "dialog",
+    "region",
+    "group",
+    "columnheader",
+}
 
 
 @dataclass
 class LLMPlanner:
     """
-    High-level planner.
+    Produce a minimal, high-level plan that guides GUI exploration.
 
-    Input:
-        Main WebArena task instruction.
-        Optional initial observation / URL.
+    The planner receives a compact selection of important visible elements
+    instead of the complete accessibility-tree observation.
 
-    Output:
-        Natural-language substeps.
+    The plan guides exploration but does not define task completion.
     """
 
-    llm_client: LLMClientProtocol = field(default_factory=OpenAICompatibleLLMClient)
+    llm_client: LLMClientProtocol = field(
+        default_factory=OpenAICompatibleLLMClient
+    )
     max_steps: int = 4
     temperature: float = 0.0
     max_tokens: int = 512
-    max_observation_chars: int = 25000
+    max_context_elements: int = 60
+    max_step_chars: int = 240
 
     def plan(
         self,
@@ -34,26 +70,50 @@ class LLMPlanner:
         initial_observation: str | None = None,
         initial_url: str | None = None,
     ) -> TaskPlan:
+        system_prompt = self._system_prompt()
+
+        user_prompt = self._user_prompt(
+            task_instruction=task_instruction,
+            initial_observation=initial_observation,
+            initial_url=initial_url,
+        )
+
+        # print("--- LLM Planner System Prompt ---")
+        # print(system_prompt)
+        # print("--- End of LLM Planner System Prompt ---")
+
+        print("--- LLM Planner User Prompt ---")
+        print(user_prompt)
+        print("--- End of LLM Planner User Prompt ---")
+
         response = self.llm_client.chat(
-            system_prompt=self._system_prompt(),
-            user_prompt=self._user_prompt(
-                task_instruction=task_instruction,
-                initial_observation=initial_observation,
-                initial_url=initial_url,
-            ),
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
         )
 
+        print("--- LLM Planner Raw Response ---")
+        print(response)
+        print("--- End of LLM Planner Raw Response ---")
+
         substeps = self._parse_substeps(response)
+
+        # A usable plan is safer than silently returning an empty plan.
+        if not substeps:
+            substeps = [task_instruction.strip()]
+
         substeps = substeps[: self.max_steps]
 
         steps = tuple(
             PlanStep(
-                index=index + 1,
-                description=substep,
+                index=index,
+                description=description,
             )
-            for index, substep in enumerate(substeps)
+            for index, description in enumerate(
+                substeps,
+                start=1,
+            )
         )
 
         return TaskPlan(
@@ -63,19 +123,29 @@ class LLMPlanner:
 
     def _system_prompt(self) -> str:
         return (
-            "You are the planner module of a GUI agent. "
-            "Your job is to decompose the user task into high-level substeps. "
-            "The substeps will be later used to guide suitable GUI actions. "
-            "Substeps should be short, simple, and high-level. "
-            "Substeps should describe the task in the simplest way, no complications needed. "
-            "Include only steps directly required to satisfy the original task. "
-            "Do not invent additional evidence sources or analyses that the user did not request. "
-            "You may use the initial webpage observation to understand the website context, "
-            "for example whether the agent starts on a login page, dashboard, product page, "
-            "search page, or form page. "
-            "Do not output browser actions. "
-            "Do not output click/type/scroll commands. "
-            "Do not mention element IDs. "
+            "You are the high-level planner of a GUI agent. "
+            "Create the smallest useful set of intermediate outcomes needed "
+            "to satisfy the exact original user task. "
+
+            "The supplied website context contains selected important visible "
+            "elements from the current page. It is partial and may include "
+            "elements unrelated to the task. Use it to understand the website "
+            "and possible directions, but do not create a plan step merely "
+            "because an element is visible. The task may require navigating "
+            "beyond the current screen. "
+
+            "First determine what direct evidence or visible outcome would "
+            "satisfy the task. Prefer direct evidence and direct task outcomes "
+            "over indirect signals, proxies, statistics, popularity, inferred "
+            "behavior, or speculative analysis. "
+
+            "When the website context supports a relevant direction, you may "
+            "refer to it at a high level. When the route is uncertain, describe "
+            "what information or outcome must be found rather than inventing "
+            "an exact route. "
+
+            "Do not output browser actions, click/type/scroll commands, "
+            "element IDs, or a final-answer step. "
             "Return JSON only."
         )
 
@@ -85,23 +155,24 @@ class LLMPlanner:
         initial_observation: str | None,
         initial_url: str | None,
     ) -> str:
-        observation_block = self._build_initial_observation_block(
+        context_block = self._build_website_context(
             initial_observation=initial_observation,
             initial_url=initial_url,
         )
 
         return textwrap.dedent(
             f"""
-            Task:
+            Original task:
             {task_instruction}
 
-            {observation_block}
+            Website context:
+            {context_block}
 
             {PLANNER_PROMPT.format(MAX_STEPS=self.max_steps)}
             """
         ).strip()
 
-    def _build_initial_observation_block(
+    def _build_website_context(
         self,
         initial_observation: str | None,
         initial_url: str | None,
@@ -109,61 +180,197 @@ class LLMPlanner:
         parts: list[str] = []
 
         if initial_url:
-            parts.append(f"Initial URL:\n{initial_url}")
+            parts.append(
+                f"Initial URL:\n{initial_url}"
+            )
 
         if initial_observation:
-            compact_observation = self._compact_observation(initial_observation)
-            parts.append(f"Initial webpage observation:\n{compact_observation}")
+            important_elements = (
+                self._extract_important_elements(
+                    initial_observation
+                )
+            )
+
+            if important_elements:
+                parts.append(
+                    "Important visible elements:\n"
+                    + "\n".join(
+                        f"- {element}"
+                        for element in important_elements
+                    )
+                )
+            else:
+                parts.append(
+                    "Important visible elements:\n"
+                    "None extracted."
+                )
 
         if not parts:
-            return "Initial webpage observation:\nNot provided."
+            return "No website context provided."
 
         return "\n\n".join(parts)
 
-    def _compact_observation(self, observation: str) -> str:
-        observation = observation.strip()
+    def _extract_important_elements(
+        self,
+        observation: str,
+    ) -> list[str]:
+        """
+        Extract generally useful elements from the accessibility tree.
 
-        if len(observation) <= self.max_observation_chars:
-            return observation
+        Element IDs, static text, rows, and grid cells are not included.
+        """
+        elements: list[str] = []
+        seen: set[str] = set()
 
-        return observation[: self.max_observation_chars] + "\n...[observation truncated]"
+        for raw_line in observation.splitlines():
+            line = raw_line.strip()
 
-    def _parse_substeps(self, response: str) -> list[str]:
+            match = re.match(
+                r"\[\d+\]\s+"
+                r"([A-Za-z][A-Za-z0-9]*)\s*"
+                r"(.*)",
+                line,
+            )
+
+            if not match:
+                continue
+
+            role = match.group(1)
+            remainder = match.group(2).strip()
+
+            if (
+                role.casefold()
+                not in IMPORTANT_ELEMENT_ROLES
+            ):
+                continue
+
+            name = self._extract_accessible_name(
+                remainder
+            )
+
+            if not name:
+                continue
+
+            item = f"{role}: {name}"
+            normalized = item.casefold()
+
+            if normalized in seen:
+                continue
+
+            seen.add(normalized)
+            elements.append(item)
+
+            if (
+                len(elements)
+                >= self.max_context_elements
+            ):
+                break
+
+        return elements
+
+    @staticmethod
+    def _extract_accessible_name(
+        remainder: str,
+    ) -> str:
+        """
+        Extract the quoted accessible name from an observation line.
+        """
+        if (
+            not remainder
+            or remainder[0] not in {"'", '"'}
+        ):
+            return ""
+
+        quote = remainder[0]
+        end_index = remainder.find(
+            quote,
+            1,
+        )
+
+        if end_index == -1:
+            return ""
+
+        name = remainder[1:end_index]
+
+        return re.sub(
+            r"\s+",
+            " ",
+            name,
+        ).strip()
+
+    def _parse_substeps(
+        self,
+        response: str,
+    ) -> list[str]:
         data = self._parse_json(response)
-
         raw_substeps = data.get("substeps")
 
         if not isinstance(raw_substeps, list):
-            raise ValueError(f"Planner response missing list field 'substeps': {response}")
+            raise ValueError(
+                "Planner response missing list field "
+                f"'substeps': {response}"
+            )
 
         substeps: list[str] = []
+        seen: set[str] = set()
 
         for item in raw_substeps:
             if not isinstance(item, str):
                 continue
 
-            item = item.strip()
+            item = re.sub(
+                r"\s+",
+                " ",
+                item,
+            ).strip()
 
-            if item:
-                substeps.append(item)
+            if not item:
+                continue
+
+            item = item[
+                : self.max_step_chars
+            ].rstrip()
+
+            normalized = item.casefold()
+
+            if normalized in seen:
+                continue
+
+            seen.add(normalized)
+            substeps.append(item)
 
         return substeps
 
-    def _parse_json(self, text: str) -> dict:
+    def _parse_json(
+        self,
+        text: str,
+    ) -> dict:
         text = text.strip()
 
         try:
             parsed = json.loads(text)
         except json.JSONDecodeError:
-            match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+            match = re.search(
+                r"\{.*\}",
+                text,
+                flags=re.DOTALL,
+            )
 
             if not match:
-                raise ValueError(f"Could not parse planner JSON response: {text}")
+                raise ValueError(
+                    "Could not parse planner JSON "
+                    f"response: {text}"
+                )
 
-            parsed = json.loads(match.group(0))
+            parsed = json.loads(
+                match.group(0)
+            )
 
         if not isinstance(parsed, dict):
-            raise ValueError(f"Planner JSON response must be an object: {text}")
+            raise ValueError(
+                "Planner JSON response must be "
+                f"an object: {text}"
+            )
 
         return parsed
 
@@ -172,25 +379,32 @@ PLANNER_PROMPT = """
 Return JSON only using this exact schema:
 {{
   "substeps": [
-    "substep 1",
-    "substep 2"
+    "necessary high-level outcome"
   ]
 }}
 
+Planning procedure:
+1. Determine the minimum direct evidence or visible outcome needed to satisfy
+   the exact original task.
+2. Use the website context only to understand the website and possible
+   directions.
+3. Exclude indirect, optional, speculative, or merely related information.
+4. Produce the fewest necessary high-level substeps.
+
 Rules:
-- Maximum {MAX_STEPS} substeps.
-- Use the initial webpage observation only to understand the starting context.
-- Each substep should be short.
-- Each substep should describe what needs to be achieved, not how to click it.
-- Use as few steps as necessary, normally 2 to 4.
-- Include only steps directly required to satisfy the original task.
-- Substeps should describe the task in the simplest way, no complications needed.
-- Do not invent additional evidence sources or analyses that the user did not request.
-- Prefer the shortest plausible path to sufficient evidence.
-- Do not output concrete GUI actions.
-- Do not mention element IDs.
-- Do not overcomplicate the substeps. 
-- Make substeps simple, minimal and high-level.
+- Return between 1 and {MAX_STEPS} substeps.
+- Every substep must be necessary for satisfying the original task.
+- If removing a substep would still allow the task to be completed, omit it.
+- The website context is partial and may contain unrelated elements.
+- The task may require navigating beyond the current screen.
+- Do not create one substep for every visible element or data type.
+- When a route is uncertain, describe what must be found rather than
+  inventing an exact route.
+- Each substep must be short, simple, task-specific, and high-level.
+- Describe outcomes, not concrete GUI actions.
+- Do not include a step to summarize, answer, report, or return the result.
+  The completion detector handles the final response.
+- No element IDs.
 - No markdown.
-- No explanation.
-"""
+- No explanation outside JSON.
+""".strip()

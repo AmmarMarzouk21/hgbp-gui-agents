@@ -318,7 +318,7 @@ def make_env(
             "width": 1280,
             "height": 720,
         },
-        sleep_after_execution=1.0,
+        sleep_after_execution=10.0,
     )
 
 

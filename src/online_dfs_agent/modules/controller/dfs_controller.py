@@ -191,15 +191,7 @@ class OnlineDFSController:
 
         if target_state is not None:
             print("Controller: Backtracking from state id:", state.state_id, "to target state id:", target_state.state_id)
-            print("Controller: Saving failed path...")
-            self.failure_memory.add_failed_path(
-                source_state_id=state.state_id,
-                target_state_id=target_state.state_id,
-                path_actions=state.path_actions,
-                reason=f"state exhausted, backtrack to {target_state.state_id}",
-                step_count=self.step_count,
-                backtrack_count=self.backtrack_count,
-            )
+            self._record_backtrack_path(state, target_state, action_generator_context)
             
             self._clear_pending_transition()
             self.backtrack_count += 1
@@ -217,6 +209,11 @@ class OnlineDFSController:
             source_state_id=state.state_id,
             target_state_id=None,
             path_actions=state.path_actions,
+            failed_branch_actions=state.path_actions,
+            failed_branch_descriptions=tuple(
+                record.as_text()
+                for record in action_generator_context.action_history
+            ),
             reason="state exhausted and no backtracking target remains",
             step_count=self.step_count,
             backtrack_count=self.backtrack_count,
@@ -225,6 +222,51 @@ class OnlineDFSController:
         return self._done_failure(
             state=state,
             reason="state exhausted and no backtracking target remains",
+        )
+
+    def _record_backtrack_path(self, 
+                               state, 
+                               target_state,                       
+                               action_generator_context: ActionGenerationContext
+    ) -> None:
+        print("Controller: Saving failed path...")
+        # Find the path prefix shared by the current state and the state
+        # to which DFS will backtrack.
+        common_prefix_length = 0
+
+        for current_action, target_action in zip(
+            state.path_actions,
+            target_state.path_actions,
+        ):
+            if current_action != target_action:
+                break
+
+            common_prefix_length += 1
+
+        # Only this suffix is being abandoned.
+        failed_branch_actions = state.path_actions[
+            common_prefix_length:
+        ]
+
+        # The semantic action history is aligned with state.path_actions.
+        failed_branch_records = (
+            action_generator_context.action_history[
+                common_prefix_length:
+            ]
+        )
+
+        self.failure_memory.add_failed_path(
+            source_state_id=state.state_id,
+            target_state_id=target_state.state_id,
+            path_actions=state.path_actions,
+            failed_branch_actions=failed_branch_actions,
+            failed_branch_descriptions=tuple(
+                record.as_text()
+                for record in failed_branch_records
+            ),
+            reason="state exhausted",
+            step_count=self.step_count,
+            backtrack_count=self.backtrack_count,
         )
 
     def _record_arrival(self, current_state: GUIState) -> None:

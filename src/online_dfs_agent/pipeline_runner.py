@@ -83,7 +83,7 @@ def build_action_generation_context(
     return ActionGenerationContext(
         task_instruction=task_instruction,
         current_state=state,
-        action_history=execution_memory.action_history(),
+        action_history=execution_memory.semantic_action_history(),
         observation_history=execution_memory.observation_history(),
         plan=plan,
         failed_paths=tuple(controller.failure_memory.failed_paths),
@@ -95,29 +95,81 @@ def update_execution_memory(
     execution_memory: ExecutionMemory,
     execution_result: ExecutionResult,
 ) -> None:
-    """Keep ExecutionMemory synchronized with the current real path."""
+    """
+    Keep ExecutionMemory synchronized with the current logical DFS path.
+    """
+
     if execution_result.mode == ExecutionMode.RESET:
         execution_memory.reset()
-        execution_memory.add_state(execution_result.state)
+        execution_memory.add_state(
+            execution_result.state
+        )
         return
 
     if execution_result.mode == ExecutionMode.EXPLORE:
-        for action in execution_result.executed_actions:
-            execution_memory.add_action(action)
-        execution_memory.add_state(execution_result.state)
+        if (
+            len(execution_result.executed_actions)
+            != len(
+                execution_result.executed_action_records
+            )
+        ):
+            raise ValueError(
+                "Executed actions and semantic action records "
+                "have different lengths."
+            )
+
+        for action, record in zip(
+            execution_result.executed_actions,
+            execution_result.executed_action_records,
+        ):
+            execution_memory.add_action(
+                action=action,
+                record=record,
+            )
+
+        execution_memory.add_state(
+            execution_result.state
+        )
         return
 
-    if execution_result.mode == ExecutionMode.BACKTRACK_REPLAY:
+    if (
+        execution_result.mode
+        == ExecutionMode.BACKTRACK_REPLAY
+    ):
         execution_memory.reset()
-        for action in execution_result.executed_actions:
-            execution_memory.add_action(action)
-        execution_memory.add_state(execution_result.state)
+
+        if (
+            len(execution_result.executed_actions)
+            != len(
+                execution_result.executed_action_records
+            )
+        ):
+            raise ValueError(
+                "Replayed actions and semantic action records "
+                "have different lengths."
+            )
+
+        for action, record in zip(
+            execution_result.executed_actions,
+            execution_result.executed_action_records,
+        ):
+            execution_memory.add_action(
+                action=action,
+                record=record,
+            )
+
+        execution_memory.add_state(
+            execution_result.state
+        )
         return
 
     if execution_result.mode == ExecutionMode.NO_OP:
         return
 
-    raise ValueError(f"Unknown execution mode: {execution_result.mode}")
+    raise ValueError(
+        f"Unknown execution mode: "
+        f"{execution_result.mode}"
+    )
 
 
 def run_pipeline(

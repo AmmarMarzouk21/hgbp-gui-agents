@@ -11,6 +11,9 @@ from online_dfs_agent.env.webarena_adapter import (
 from online_dfs_agent.modules.actions.action_binder import (
     bind_action_to_browser,
 )
+from online_dfs_agent.modules.actions.action_generator_context import (
+    ActionHistoryRecord,
+)
 from online_dfs_agent.modules.actions.gui_action import GUIAction
 from online_dfs_agent.modules.controller.dfs_controller import (
     DFSDecision,
@@ -45,6 +48,7 @@ class ExecutionResult:
     decision: DFSDecision | None = None
 
     executed_actions: tuple[GUIAction, ...] = ()
+    executed_action_records: tuple[ActionHistoryRecord, ...] = ()
     step_results: tuple[StepResult, ...] = ()
 
     observation: Any | None = None
@@ -136,6 +140,11 @@ class Executor:
             )
 
         agent_action = decision.action
+        
+        action_record = ActionHistoryRecord.capture(
+            action=agent_action,
+            state=decision.state,
+        )
 
         browser_action = bind_action_to_browser(
             action=agent_action,
@@ -177,6 +186,7 @@ class Executor:
             decision=decision,
             state=new_state,
             executed_actions=(agent_action,),
+            executed_action_records=(action_record,),
             step_results=(step_result,),
             observation=new_state.raw_observation,
             info=new_state.metadata,
@@ -221,9 +231,14 @@ class Executor:
         )
 
         replay_actions: list[GUIAction] = []
+        replay_action_records: list[ActionHistoryRecord] = []
         step_results: list[StepResult] = []
 
         for agent_action in target_state.path_actions:
+            action_record = ActionHistoryRecord.capture(
+                action=agent_action,
+                state=current_state,
+            )
             browser_action = bind_action_to_browser(
                 action=agent_action,
                 state=current_state,
@@ -243,6 +258,7 @@ class Executor:
             )
 
             replay_actions.append(agent_action)
+            replay_action_records.append(action_record)
             step_results.append(step_result)
 
             current_state = self.state_observer.to_state(
@@ -267,6 +283,7 @@ class Executor:
             decision=decision,
             state=current_state,
             executed_actions=tuple(replay_actions),
+            executed_action_records=tuple(replay_action_records),
             step_results=tuple(step_results),
             observation=current_state.raw_observation,
             info=current_state.metadata,
