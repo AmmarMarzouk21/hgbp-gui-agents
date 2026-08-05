@@ -1,5 +1,8 @@
 from __future__ import annotations
+import re
+import time
 
+from browser_env.utils import DetachedPage
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -179,6 +182,124 @@ class WebArenaAdapter:
 
     def is_done(self) -> bool:
         return self.terminated or self.truncated
+    
+    def execute_generic_click(
+        self,
+        target_name: str,
+    ) -> StepResult:
+        """
+        Click a named generic element directly through Playwright.
+
+        WebArena ID-based clicks do not reliably activate accessibility
+        nodes whose role is "generic".
+        """
+        if self.is_done():
+            return StepResult(
+                observation=self.last_observation,
+                env_action=None,
+                reward=self.last_reward,
+                terminated=self.terminated,
+                truncated=self.truncated,
+                info=self.last_info,
+            )
+
+        label = target_name or ""
+
+        # Remove literal escaped private-use icons.
+        label = re.sub(
+            r"\\u(?:e[0-9a-f]{3}|f[0-8][0-9a-f]{2})",
+            " ",
+            label,
+            flags=re.IGNORECASE,
+        )
+
+        # Remove actual private-use icon characters.
+        label = re.sub(
+            r"[\ue000-\uf8ff]",
+            " ",
+            label,
+        )
+
+        label = re.sub(
+            r"\s+",
+            " ",
+            label,
+        ).strip()
+
+        if not label:
+            raise ValueError(
+                "Generic click target has no usable text."
+            )
+
+        page = self.env.page
+        success = False
+        fail_error = ""
+
+        try:
+            matches = page.get_by_text(
+                label,
+                exact=True,
+            )
+
+            visible_matches = [
+                matches.nth(index)
+                for index in range(matches.count())
+                if matches.nth(index).is_visible()
+            ]
+
+            if len(visible_matches) != 1:
+                raise RuntimeError(
+                    f"Expected one visible exact match for "
+                    f"{label!r}, found {len(visible_matches)}."
+                )
+
+            target = visible_matches[0]
+
+            target.scroll_into_view_if_needed()
+            target.click()
+
+            success = True
+
+        except Exception as exc:
+            fail_error = str(exc)
+
+        if self.env.sleep_after_execution > 0:
+            time.sleep(
+                self.env.sleep_after_execution
+            )
+
+        # Obtain a fresh WebArena observation after the Playwright click.
+        observation = self.env._get_obs()
+        observation_metadata = (
+            self.env._get_obs_metadata()
+        )
+
+        info = {
+            "page": DetachedPage(
+                page.url,
+                page.content(),
+            ),
+            "fail_error": fail_error,
+            "observation_metadata": (
+                observation_metadata
+            ),
+        }
+
+        self.last_observation = observation
+        self.last_info = info
+        self.last_reward = float(success)
+
+        return StepResult(
+            observation=observation,
+            env_action={
+                "action_type": "generic_text_click",
+                "target": label,
+            },
+            reward=self.last_reward,
+            terminated=self.terminated,
+            truncated=self.truncated,
+            info=info,
+        )
 
     def close(self) -> None:
         self.env.close()

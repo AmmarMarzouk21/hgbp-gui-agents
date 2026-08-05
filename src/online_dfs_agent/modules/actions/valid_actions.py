@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 import re
 from dataclasses import dataclass
 
@@ -22,18 +23,19 @@ CLICKABLE_ROLES = frozenset(
     {
         "button",
         "link",
-        "checkbox",
-        "radio",
-        "combobox",
-        "menuitem",
+        # "checkbox",
+        # "radio",
+        # "combobox",
+        # "menuitem",
         "menuitemcheckbox",
         "menuitemradio",
         "option",
         "tab",
         "treeitem",
-        "switch",
-        "slider",
-        "spinbutton",
+        # "switch",
+        # "slider",
+        # "spinbutton",
+        "generic",
         # "textbox",
         # "searchbox",
     }
@@ -98,7 +100,7 @@ class ValidActions:
     dummy_stop_answer: str = "done"
     
     # For large tables, generate actions only for the first data rows.
-    max_rows_per_table: int = 30
+    max_rows_per_table: int = 20
 
     include_click: bool = True
     include_hover: bool = False
@@ -120,6 +122,9 @@ class ValidActions:
     # If a textbox already contains a value, do not generate another
     # type action for it.
     skip_filled_text_inputs: bool = True
+    
+    randomize_action_order: bool = False
+    action_order_seed: int = 1
 
     scroll_directions: tuple[str, ...] = (
         "down",
@@ -148,7 +153,11 @@ class ValidActions:
             self._global_actions(state)
         )
 
-        return self._to_gui_actions(raw_actions)
+        actions = self._to_gui_actions(raw_actions)
+        if self.randomize_action_order:
+            random.seed(self.action_order_seed)
+            random.shuffle(actions)
+        return actions
 
     def _element_actions(
         self,
@@ -453,8 +462,18 @@ class ValidActions:
         interactive_chain: list[GUIElement] = []
 
         while current is not None:
-            if current.role.lower() in allowed_roles:
-                interactive_chain.append(current)
+            role = current.role.lower()
+
+            if role in allowed_roles:
+                if role != "generic":
+                    interactive_chain.append(current)
+
+                elif (
+                    current.element_id == element.element_id
+                    and not current.children_ids
+                    and not self._is_noisy_generic(current)
+                ):
+                    interactive_chain.append(current)
 
             if current.parent_id is None:
                 break
@@ -485,6 +504,38 @@ class ValidActions:
             return None
 
         return representative
+
+    @staticmethod
+    def _is_noisy_generic(
+        element: GUIElement,
+    ) -> bool:
+        name = element.name or ""
+
+        # Remove Magento icon glyphs.
+        name = re.sub(
+            r"[\ue000-\uf8ff]",
+            " ",
+            name,
+        )
+        name = re.sub(r"\s+", " ", name).strip()
+
+        if not name:
+            return True
+
+        noise = (
+            "loading",
+            "the information in this tab has been changed",
+            "this tab contains invalid data",
+            "please resolve this before saving",
+            "undefined",
+        )
+
+        normalized = name.casefold()
+
+        return any(
+            item in normalized
+            for item in noise
+        )
 
     @staticmethod
     def _is_disabled(

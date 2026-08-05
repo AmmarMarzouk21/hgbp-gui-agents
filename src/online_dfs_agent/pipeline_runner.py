@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 from browser_env import ScriptBrowserEnv
 
+import time
+
 from online_dfs_agent.env.webarena_adapter import WebArenaAdapter
 from online_dfs_agent.modules.actions.action_generator_context import (
     ActionGenerationContext,
@@ -210,6 +212,9 @@ def run_pipeline(
 
     try:
         print("Starting full pipeline run...")
+        print("LLM Client Model:", planner.llm_client.model)
+        
+        start_time = time.time()
 
         reset_result = executor.reset_to_initial_state()
         update_execution_memory(
@@ -233,6 +238,7 @@ def run_pipeline(
         print(plan.as_text())
 
         for decision_index in range(1, config.max_dfs_decisions + 1):
+            start_time_decision = time.time()
             print("=" * 100)
             print(f"\n--- DFS Decision {decision_index} ---")
             print("=" * 100)
@@ -299,6 +305,11 @@ def run_pipeline(
             )
             state = execution_result.state
 
+            end_time_decision = time.time()
+            print(
+                f"Decision {decision_index} time: "
+                f"{end_time_decision - start_time_decision:.2f} seconds."
+            )
             if execution_result.done:
                 return PipelineRunResult(
                     task_id=config.task_id,
@@ -313,6 +324,8 @@ def run_pipeline(
                     final_url=state.url,
                 )
 
+        end_time = time.time()
+        print(f"Total time: {end_time - start_time:.2f} seconds.")
         return PipelineRunResult(
             task_id=config.task_id,
             success=False,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+import time
 from typing import Any
 
 from online_dfs_agent.env.webarena_adapter import (
@@ -14,7 +15,10 @@ from online_dfs_agent.modules.actions.action_binder import (
 from online_dfs_agent.modules.actions.action_generator_context import (
     ActionHistoryRecord,
 )
-from online_dfs_agent.modules.actions.gui_action import GUIAction
+from online_dfs_agent.modules.actions.gui_action import (
+    ActionTypes,
+    GUIAction,
+)
 from online_dfs_agent.modules.controller.dfs_controller import (
     DFSDecision,
     DFSDecisionType,
@@ -138,7 +142,7 @@ class Executor:
             raise ValueError(
                 "EXPLORE decision must contain an action"
             )
-
+        start_time = time.time()
         agent_action = decision.action
         
         action_record = ActionHistoryRecord.capture(
@@ -146,22 +150,9 @@ class Executor:
             state=decision.state,
         )
 
-        browser_action = bind_action_to_browser(
+        step_result = self._execute_agent_action(
             action=agent_action,
             state=decision.state,
-        )
-
-        print(
-            "Executor: Agent action:",
-            agent_action.to_raw(),
-        )
-        print(
-            "Executor: Browser action:",
-            browser_action.to_raw(),
-        )
-
-        step_result = self.adapter.execute_action(
-            browser_action.to_raw()
         )
 
         # Store the stable agent action, not the temporary browser action.
@@ -180,7 +171,8 @@ class Executor:
             action=agent_action,
             step_result=step_result,
         )
-
+        time_taken = time.time() - start_time
+        print(f"Executor: Explore Action execution time: {time_taken:.2f} seconds")
         return ExecutionResult(
             mode=ExecutionMode.EXPLORE,
             decision=decision,
@@ -204,6 +196,7 @@ class Executor:
                 "BACKTRACK decision must contain a target state"
             )
 
+        start_time = time.time()
         print(
             "Executor: Executing BACKTRACK to target state id:",
             decision.target_state.state_id,
@@ -239,22 +232,9 @@ class Executor:
                 action=agent_action,
                 state=current_state,
             )
-            browser_action = bind_action_to_browser(
+            step_result = self._execute_agent_action(
                 action=agent_action,
                 state=current_state,
-            )
-
-            print(
-                "Executor: Replay agent action:",
-                agent_action.to_raw(),
-            )
-            print(
-                "Executor: Replay browser action:",
-                browser_action.to_raw(),
-            )
-
-            step_result = self.adapter.execute_action(
-                browser_action.to_raw()
             )
 
             replay_actions.append(agent_action)
@@ -278,6 +258,8 @@ class Executor:
             ):
                 break
 
+        time_taken = time.time() - start_time
+        print(f"Executor: Backtrack Replay execution time: {time_taken:.2f} seconds")
         return ExecutionResult(
             mode=ExecutionMode.BACKTRACK_REPLAY,
             decision=decision,
@@ -326,4 +308,44 @@ class Executor:
             terminated=step_result.terminated,
             truncated=step_result.truncated,
             info=step_result.info,
+        )
+        
+    def _execute_agent_action(
+        self,
+        action: GUIAction,
+        state: GUIState,
+    ) -> StepResult:
+        element = None
+
+        if action.element_id is not None:
+            element = state.elements.get(
+                int(action.element_id)
+            )
+
+        if (
+            action.action_type == ActionTypes.CLICK
+            and element is not None
+            and element.role.lower() == "generic"
+        ):
+            print(
+                "Executor: Generic text click:",
+                element.name,
+            )
+
+            return self.adapter.execute_generic_click(
+                element.name
+            )
+
+        browser_action = bind_action_to_browser(
+            action=action,
+            state=state,
+        )
+
+        print(
+            "Executor: Browser action:",
+            browser_action.to_raw(),
+        )
+
+        return self.adapter.execute_action(
+            browser_action.to_raw()
         )

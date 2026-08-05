@@ -1,4 +1,5 @@
 from __future__ import annotations
+from dataclasses import dataclass, field
 
 import hashlib
 import re
@@ -8,6 +9,21 @@ from online_dfs_agent.modules.actions.gui_action import GUIAction
 from online_dfs_agent.modules.state.gui_state import GUIElement, GUIState
 
 
+ROW_ROLE_NAMES = frozenset(
+    {
+        "row",
+        "tablerow",
+        "layouttablerow",
+    }
+)
+
+@dataclass
+class _CanonicalNode:
+    source_role: str
+    line: str
+    children: list["_CanonicalNode"] = field(
+        default_factory=list
+    )
 
 class StateObserver:
     """
@@ -142,104 +158,344 @@ class StateObserver:
         text: str,
     ) -> str:
         """
-        Build the representation used only for state hashing.
+        Build the single canonical representation used for state hashing.
 
-        The original observation_text remains unchanged and continues to
-        contain all element IDs and browser metadata needed by the LLM and
-        action binder.
+        Complete data-row subtrees are sorted among sibling rows. Therefore,
+        table-row ordering does not affect state identity, while row contents,
+        cell relationships, menu states, selected tabs, values, and other
+        properties still do.
         """
-        lines: list[str] = []
+        top_level_items: list[
+            str | _CanonicalNode
+        ] = []
+
+        stack: list[
+            tuple[int, _CanonicalNode]
+        ] = []
 
         for raw_line in text.splitlines():
-            line = raw_line.strip()
-
-            if not line:
+            if not raw_line.strip():
                 continue
 
-            line = re.sub(r"\s+", " ", line)
-
-            # Chromium/WebArena can expose a changing or malformed tab index
-            # for the same page:
-            #
-            #   Tab 0 (current): Magento Admin
-            #   Tab 1 (current): Magento Admin
-            #   Tab {idx} (current): Magento Admin
-            #
-            # The tab number is not meaningful for DFS state identity.
-            line = re.sub(
-                r"^Tab\s+(?:\d+|\{idx\})"
-                r"(\s+\(current\))?:",
-                r"Tab\1:",
-                line,
-                flags=re.IGNORECASE,
+            element_match = re.match(
+                r"^(\s*)\[(\d+)\]\s+"
+                r"([A-Za-z0-9_]+)\s*(.*)$",
+                raw_line,
             )
 
-            if self.strip_focus_flags:
-                line = re.sub(
-                    r"\s*focused:\s*(?:True|False)",
-                    "",
-                    line,
-                    flags=re.IGNORECASE,
+            if element_match is None:
+                canonical_line = (
+                    self._canonicalize_non_element_line(
+                        raw_line
+                    )
                 )
 
-            # Magento may leave busy=1 permanently even when the page is
-            # fully usable. Busy therefore must not affect state identity.
+                if canonical_line:
+                    top_level_items.append(
+                        canonical_line
+                    )
+
+                continue
+
+            (
+                indentation,
+                _element_id,
+                source_role,
+                rest,
+            ) = element_match.groups()
+
+            canonical_line = (
+                self._canonicalize_element_line(
+                    source_role=source_role,
+                    rest=rest,
+                )
+            )
+
+            if canonical_line is None:
+                continue
+
+            depth = len(
+                indentation.expandtabs(4)
+            )
+
+            node = _CanonicalNode(
+                source_role=source_role.casefold(),
+                line=canonical_line,
+            )
+
+            while (
+                stack
+                and stack[-1][0] >= depth
+            ):
+                stack.pop()
+
+            if stack:
+                stack[-1][1].children.append(
+                    node
+                )
+            else:
+                top_level_items.append(node)
+
+            stack.append((depth, node))
+
+        canonical_lines: list[str] = []
+
+        for item in top_level_items:
+            if isinstance(item, str):
+                canonical_lines.append(item)
+                continue
+
+            self._sort_data_rows_recursively(
+                item
+            )
+
+            canonical_lines.extend(
+                self._serialize_canonical_node(
+                    item
+                )
+            )
+
+        return "\n".join(canonical_lines)
+    
+    def _canonicalize_non_element_line(
+        self,
+        raw_line: str,
+    ) -> str:
+        line = re.sub(
+            r"\s+",
+            " ",
+            raw_line,
+        ).strip()
+
+        # Ignore changing tab indices.
+        line = re.sub(
+            r"^Tab\s+(?:\d+|\{idx\})"
+            r"(\s+\(current\))?:",
+            r"Tab\1:",
+            line,
+            flags=re.IGNORECASE,
+        )
+
+        if self.strip_focus_flags:
             line = re.sub(
-                r"\s*busy:\s*(?:0|1|True|False)",
+                r"\s*focused:\s*(?:True|False)",
                 "",
                 line,
                 flags=re.IGNORECASE,
             )
 
-            if self.strip_element_ids_from_state_id:
-                line = re.sub(
-                    r"^\[(\d+)\]\s*",
-                    "[ID] ",
-                    line,
-                )
+        line = re.sub(
+            r"\s*busy:\s*(?:0|1|True|False)",
+            "",
+            line,
+            flags=re.IGNORECASE,
+        )
 
-            # Remove only standalone loading indicators. Do not remove a line
-            # that contains meaningful information in addition to "Loading".
-            if re.fullmatch(
-                r"(?:\[ID\]\s+)?"
-                r"(?:StaticText|generic|status|alert)?\s*"
-                r"'?Loading(?:\.\.\.)?'?",
-                line,
+        return re.sub(
+            r"\s+",
+            " ",
+            line,
+        ).strip()
+
+
+    def _canonicalize_element_line(
+        self,
+        source_role: str,
+        rest: str,
+    ) -> str | None:
+        role = self._canonical_role(
+            source_role
+        )
+
+        cleaned_rest = rest.strip()
+
+        if self.strip_focus_flags:
+            cleaned_rest = re.sub(
+                r"\s*focused:\s*(?:True|False)",
+                "",
+                cleaned_rest,
                 flags=re.IGNORECASE,
+            )
+
+        cleaned_rest = re.sub(
+            r"\s*busy:\s*(?:0|1|True|False)",
+            "",
+            cleaned_rest,
+            flags=re.IGNORECASE,
+        )
+
+        cleaned_rest = re.sub(
+            r"\s+required:\s*False\b",
+            "",
+            cleaned_rest,
+            flags=re.IGNORECASE,
+        )
+
+        cleaned_rest = re.sub(
+            r"\s+",
+            " ",
+            cleaned_rest,
+        ).strip()
+
+        line = (
+            f"{role} {cleaned_rest}"
+            if cleaned_rest
+            else role
+        )
+
+        # Remove only standalone loading nodes.
+        if re.fullmatch(
+            r"(?:statictext|generic|status|alert)?"
+            r"\s*'?Loading(?:\.\.\.)?'?",
+            line,
+            flags=re.IGNORECASE,
+        ):
+            return None
+
+        return line
+
+
+    @staticmethod
+    def _canonical_role(
+        role: str,
+    ) -> str:
+        normalized_role = role.casefold()
+
+        role_mapping = {
+            # Row-role variations
+            "row": "tablerow",
+            "tablerow": "tablerow",
+            "layouttablerow": "tablerow",
+
+            # Cell-role variations
+            "cell": "tablecell",
+            "gridcell": "tablecell",
+            "layouttablecell": "tablecell",
+            "columnheader": "tablecell",
+            "rowheader": "tablecell",
+        }
+
+        return role_mapping.get(
+            normalized_role,
+            normalized_role,
+        )
+
+
+    def _sort_data_rows_recursively(
+        self,
+        node: _CanonicalNode,
+    ) -> None:
+        """
+        Sort complete sibling data-row subtrees.
+
+        This works whether rows are directly under a table or nested beneath
+        rowgroup/generic/grid wrappers.
+        """
+        for child in node.children:
+            self._sort_data_rows_recursively(
+                child
+            )
+
+        data_row_positions: list[int] = []
+
+        for index, child in enumerate(
+            node.children
+        ):
+            if not self._is_row_node(child):
+                continue
+
+            if self._is_table_header_row(
+                child
             ):
                 continue
 
-            # Chromium may alternate between semantic and layout-table roles
-            # for the same visible table cell.
-            line = re.sub(
-                r"^(\[ID\]\s+)"
-                r"(?:LayoutTableCell|gridcell|columnheader|rowheader)\b",
-                r"\1tablecell",
-                line,
+            data_row_positions.append(index)
+
+        if len(data_row_positions) < 2:
+            return
+
+        sorted_rows = sorted(
+            (
+                node.children[index]
+                for index in data_row_positions
+            ),
+            key=lambda row: (
+                self._canonical_node_signature(
+                    row
+                ).casefold()
+            ),
+        )
+
+        for index, sorted_row in zip(
+            data_row_positions,
+            sorted_rows,
+        ):
+            node.children[index] = sorted_row
+
+
+    @staticmethod
+    def _is_row_node(
+        node: _CanonicalNode,
+    ) -> bool:
+        return (
+            node.source_role.casefold()
+            in ROW_ROLE_NAMES
+        )
+
+
+    def _is_table_header_row(
+        self,
+        node: _CanonicalNode,
+    ) -> bool:
+        """
+        A header row contains a columnheader descendant.
+
+        rowheader is not used here because a normal data row may legitimately
+        use its first cell as a rowheader.
+        """
+        if (
+            node.source_role.casefold()
+            == "columnheader"
+        ):
+            return True
+
+        return any(
+            self._is_table_header_row(
+                child
+            )
+            for child in node.children
+        )
+
+
+    def _canonical_node_signature(
+        self,
+        node: _CanonicalNode,
+    ) -> str:
+        return "\n".join(
+            self._serialize_canonical_node(
+                node
+            )
+        )
+
+
+    def _serialize_canonical_node(
+        self,
+        node: _CanonicalNode,
+        depth: int = 0,
+    ) -> list[str]:
+        lines = [
+            f"{'  ' * depth}{node.line}"
+        ]
+
+        for child in node.children:
+            lines.extend(
+                self._serialize_canonical_node(
+                    child,
+                    depth=depth + 1,
+                )
             )
 
-            # Same issue for rows.
-            line = re.sub(
-                r"^(\[ID\]\s+)"
-                r"(?:LayoutTableRow|row)\b",
-                r"\1tablerow",
-                line,
-            )
-
-            # required=False contains no useful state information and appears
-            # inconsistently depending on the inferred accessibility role.
-            line = re.sub(
-                r"\s+required:\s*False\b",
-                "",
-                line,
-            )
-
-            line = re.sub(r"\s+", " ", line).strip()
-
-            if line:
-                lines.append(line)
-
-        return "\n".join(lines)
+        return lines
 
     def _extract_url(
         self,

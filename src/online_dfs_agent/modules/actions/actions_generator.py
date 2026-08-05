@@ -1,5 +1,6 @@
 from __future__ import annotations
 import html
+import time
 
 import json
 import re
@@ -9,9 +10,10 @@ from typing import Protocol
 from online_dfs_agent.modules.actions.action_generator_context import ActionGenerationContext
 from online_dfs_agent.modules.actions.gui_action import ActionTypes, GUIAction
 from online_dfs_agent.modules.actions.valid_actions import ValidActions
-from online_dfs_agent.modules.llm.llm_client import (
+from online_dfs_agent.llm.llm_client import (
     LLMClientProtocol,
     OpenAICompatibleLLMClient,
+    OllamaNativeLLMClient,
 )
 from online_dfs_agent.modules.memory.failure_memory import FailedPathRecord
 from online_dfs_agent.modules.planning.task_plan import TaskPlan
@@ -50,18 +52,20 @@ class LLMActionGenerator:
         The returned actions preserve the original order of candidate actions.
     """
 
-    llm_client: LLMClientProtocol = field(default_factory=OpenAICompatibleLLMClient)
+    llm_client: LLMClientProtocol = field(default_factory=OllamaNativeLLMClient)
     base_action_generator: ValidActions = field(default_factory=ValidActions)
 
     temperature: float = 0.0
-    max_tokens: int = 1024
+    max_tokens: int = 25000
+    reasoning_effort: str = "medium"
 
     max_current_observation_chars: int = 35000
-    max_history_observation_chars: int = 7000
+    max_history_observation_chars: int = 15000
     max_history_actions: int = 20
     max_history_observations: int = 1
-    max_failed_paths: int = 5
-    max_candidate_actions: int = 60
+    max_failed_paths: int = 10
+    max_candidate_actions: int = 220
+    max_selected_actions: int = 10
 
     def get_available_actions(
         self,
@@ -101,6 +105,7 @@ class LLMActionGenerator:
             )
             all_actions = all_actions[: self.max_candidate_actions]
 
+        #print("LLMActionGenerator candidates:", [action.to_raw() for action in all_actions])
 
         context = replace(
             context,
@@ -108,19 +113,22 @@ class LLMActionGenerator:
         )
 
         user_prompt = self._user_prompt(context, candidates=all_actions)
+        start_time = time.time()
         response = self.llm_client.chat(
             system_prompt=self._system_prompt(),
             user_prompt=user_prompt,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            reasoning_effort=self.reasoning_effort
         )
+        time_taken = time.time() - start_time
+        print(f"LLMActionGenerator: LLM response time: {time_taken:.2f} seconds")
         print("LLMActionGenerator response:", response)
 
         kept_actions = self._parse_response_preserve_candidate_order(
             response=response,
             candidates=all_actions,
         )
-        
         print("LLMActionGenerator kept:", [action.to_raw() for action in kept_actions])
 
         return kept_actions
@@ -151,14 +159,11 @@ class LLMActionGenerator:
         )
         
         formatted_candidates = self._format_candidate_actions(candidates, context.current_state)
-        #print("LLMActionGenerator: Candidate actions:", formatted_candidates)
+        print("LLMActionGenerator: Candidate actions:", formatted_candidates)
         
         full_prompt = f"""
         Original Task:
         {context.task_instruction}
-
-        Possible planned Subtasks:
-        {context.plan_text()}
 
         Current URL Path:
         {format_current_url(context.current_state.url)}
@@ -181,9 +186,9 @@ class LLMActionGenerator:
         {ACTIONS_PROMPT}
         """.strip()
         
-        print("--- LLM Action Generator User Prompt ---")
-        print(full_prompt)
-        print("--- End of LLM Action Generator User Prompt ---")
+        # print("--- LLM Action Generator User Prompt ---")
+        # print(full_prompt)
+        # print("--- End of LLM Action Generator User Prompt ---")
 
         return full_prompt
 
@@ -998,16 +1003,60 @@ class LLMActionGenerator:
     ) -> str | None:
         if not isinstance(value, str):
             return None
-        
-        value = html.unescape(value)
 
-        # Remove private-use icon glyphs commonly used by Magento.
+        value = html.unescape(value)
+        value = value.replace("\xa0", " ")
+
+        # Remove literal escaped private-use characters, e.g. "\\ue60c".
+        value = re.sub(
+            r"\\u(?:e[0-9a-f]{3}|f[0-8][0-9a-f]{2})",
+            " ",
+            value,
+            flags=re.IGNORECASE,
+        )
+
+        # Remove actual Unicode private-use characters, e.g. "\ue60c".
         value = re.sub(
             r"[\ue000-\uf8ff]",
             " ",
             value,
         )
-        value = re.sub(r"\s+", " ", value).strip(" '\"\t")
+
+        # Remove invisible Unicode formatting characters.
+        value = re.sub(
+            r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f]",
+            " ",
+            value,
+        )
+
+        # Remove ASCII control characters.
+        value = re.sub(
+            r"[\x00-\x1f\x7f]",
+            " ",
+            value,
+        )
+
+        value = re.sub(r"\s+", " ", value).strip()
+
+        if not value:
+            return None
+
+        # Remove unlabeled generic remnants such as ": Any".
+        if re.fullmatch(
+            r"[:;|,.\-–—]\s*(?:any|undefined|none|null|n/?a)",
+            value,
+            flags=re.IGNORECASE,
+        ):
+            return None
+
+        # Remove values consisting only of repeated "undefined".
+        words = value.casefold().split()
+
+        if words and all(word == "undefined" for word in words):
+            return None
+
+        # Remove punctuation left behind after deleting icons.
+        value = value.strip(" '\"\t:;|,.-–—")
 
         if not value:
             return None
@@ -1032,11 +1081,11 @@ class LLMActionGenerator:
         ):
             return None
 
-        # Large aggregate accessibility names usually repeat the contents of
-        # an entire menu or section and would only bloat the prompt.
+        # Avoid aggregate accessibility names containing entire sections.
         if len(value) > max_chars:
             return None
 
+        # Reject strings containing only punctuation or symbols.
         if not re.search(r"[A-Za-z0-9]", value):
             return None
 
@@ -1176,10 +1225,12 @@ Output meaning:
 
 Rules:
 - Do not rank the selected candidates.
+- NEVER select more than 12 candidates, keep only most promising.
 - Candidate IDs must come exactly from the Candidate actions list.
 - Candidate IDs use the format A0001, A0002, A0003, and so on.
 - Never return accessibility element IDs such as 11, 37, or [11].
 - Never return numeric candidate positions.
+- Use Current trajectory actions and Previously exhausted branches to avoid repeating failed actions or falling in cycles.
 - For CLICK candidates, add only the candidate ID to keep_candidate_ids.
 - Never add CLICK candidates to type_values.
 - For each selected TYPE candidate:
@@ -1190,7 +1241,7 @@ Rules:
 - Never output generic placeholder values such as:
   "dummy", "search text", "text", "query", or "input text".
 - Do not type into a field that already contains the required value.
-- Keep actions related to the exact task, the current plan, or
+- Keep actions that could be related to the exact task, or
   necessary immediate navigation.
 - Remove clearly irrelevant actions.
 - Remove obvious no-op actions.

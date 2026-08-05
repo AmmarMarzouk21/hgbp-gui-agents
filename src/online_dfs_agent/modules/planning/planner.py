@@ -4,10 +4,12 @@ import json
 import re
 import textwrap
 from dataclasses import dataclass, field
+import time
 
-from online_dfs_agent.modules.llm.llm_client import (
+from online_dfs_agent.llm.llm_client import (
     LLMClientProtocol,
     OpenAICompatibleLLMClient,
+    OllamaNativeLLMClient,
 )
 from online_dfs_agent.modules.planning.task_plan import (
     PlanStep,
@@ -56,13 +58,14 @@ class LLMPlanner:
     """
 
     llm_client: LLMClientProtocol = field(
-        default_factory=OpenAICompatibleLLMClient
+        default_factory=OllamaNativeLLMClient
     )
     max_steps: int = 4
     temperature: float = 0.0
-    max_tokens: int = 512
+    max_tokens: int = 8192
     max_context_elements: int = 60
     max_step_chars: int = 240
+    reasoning_effort: str = "medium"
 
     def plan(
         self,
@@ -82,17 +85,20 @@ class LLMPlanner:
         # print(system_prompt)
         # print("--- End of LLM Planner System Prompt ---")
 
-        print("--- LLM Planner User Prompt ---")
-        print(user_prompt)
-        print("--- End of LLM Planner User Prompt ---")
+        # print("--- LLM Planner User Prompt ---")
+        # print(user_prompt)
+        # print("--- End of LLM Planner User Prompt ---")
 
+        start_time = time.time()
         response = self.llm_client.chat(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            reasoning_effort=self.reasoning_effort
         )
-
+        time_taken = time.time() - start_time
+        print(f"LLMPlanner: LLM response time: {time_taken:.2f} seconds")
         print("--- LLM Planner Raw Response ---")
         print(response)
         print("--- End of LLM Planner Raw Response ---")
@@ -390,6 +396,7 @@ Planning procedure:
    directions.
 3. Exclude indirect, optional, speculative, or merely related information.
 4. Produce the fewest necessary high-level substeps.
+5. Do not add info on possible actions, tabs, buttons, or any GUI element, keep the steps general.
 
 Rules:
 - Return between 1 and {MAX_STEPS} substeps.

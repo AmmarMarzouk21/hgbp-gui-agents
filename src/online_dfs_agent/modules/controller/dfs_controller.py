@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Protocol
 
 from online_dfs_agent.modules.actions.gui_action import GUIAction
-from online_dfs_agent.modules.state.gui_state import GUIState
+from online_dfs_agent.modules.state.gui_state import (
+    GUIElement,
+    GUIState,
+)
 from online_dfs_agent.modules.memory.state_memory import StateMemory
 from online_dfs_agent.modules.memory.failure_memory import FailureMemory
 from online_dfs_agent.modules.completion.completion_context import CompletionContext
@@ -93,6 +98,10 @@ class OnlineDFSController:
     action_generator: ActionGeneratorProtocol = field(
         default_factory=LLMActionGenerator
     )
+    
+    bound_state_by_id: dict[str, GUIState] = field(
+        default_factory=dict
+    )
 
     result: dict[tuple[str, GUIAction], str] = field(default_factory=dict)
     untried: dict[str, list[GUIAction]] = field(default_factory=dict)
@@ -115,6 +124,8 @@ class OnlineDFSController:
         self.untried.clear()
         self.unbacktracked.clear()
         self.state_memory.reset()
+        self.bound_state_by_id.clear()
+
 
         self.previous_state_id = None
         self.previous_action = None
@@ -133,6 +144,12 @@ class OnlineDFSController:
 
         The runner should call this once for each current observed GUIState.
         """
+        
+        self._refresh_saved_actions_for_current_layout(
+            state
+        )
+
+        
         print("Controller: Current untried length:", len(self.untried.get(state.state_id, [])))
         print("Controller: Current unbacktracked length:", len(self.unbacktracked.get(state.state_id, [])))
         print("Controller: Current known transitions:", len(self.result))
@@ -299,6 +316,479 @@ class OnlineDFSController:
                 )
 
         self._clear_pending_transition()
+        
+        
+    def _refresh_saved_actions_for_current_layout(
+        self,
+        state: GUIState,
+    ) -> None:
+        """
+        Rebind remaining saved actions when the same logical state is
+        observed with a different accessibility-element ordering.
+
+        The state_id may be equal because table rows are sorted only in the
+        canonical hashing representation. The real observation and its agent
+        IDs may still have a different order.
+        """
+        previous_state = self.bound_state_by_id.get(
+            state.state_id
+        )
+
+        if previous_state is None:
+            self.bound_state_by_id[
+                state.state_id
+            ] = state
+            return
+
+        if not self._element_layout_changed(
+            previous_state,
+            state,
+        ):
+            # Keep the latest browser-ID mapping even when agent layout
+            # did not change.
+            self.bound_state_by_id[
+                state.state_id
+            ] = state
+            return
+
+        print(
+            "Controller: Same state ID reached with "
+            "different element ordering:",
+            state.state_id,
+        )
+
+        saved_actions = self.untried.get(
+            state.state_id
+        )
+
+        if saved_actions is not None:
+            rebound_actions = self._rebind_actions(
+                actions=saved_actions,
+                old_state=previous_state,
+                new_state=state,
+            )
+
+            self.untried[
+                state.state_id
+            ] = rebound_actions
+
+            print(
+                "Controller: Rebound",
+                len(rebound_actions),
+                "of",
+                len(saved_actions),
+                "remaining actions.",
+            )
+
+        self.bound_state_by_id[
+            state.state_id
+        ] = state
+
+
+    def _element_layout_changed(
+        self,
+        old_state: GUIState,
+        new_state: GUIState,
+    ) -> bool:
+        """
+        Detect whether stable agent IDs may now refer to different elements.
+
+        Browser IDs are intentionally ignored because the action binder already
+        handles changes in browser IDs.
+        """
+        return (
+            self._element_layout_signature(
+                old_state
+            )
+            != self._element_layout_signature(
+                new_state
+            )
+        )
+
+
+    def _element_layout_signature(
+        self,
+        state: GUIState,
+    ) -> tuple[tuple[str, str], ...]:
+        """
+        Represent the sequence of semantic elements in accessibility-tree order.
+
+        A table-row reorder changes this sequence, while changing Chromium
+        browser IDs does not.
+        """
+        signature: list[
+            tuple[str, str]
+        ] = []
+
+        for element_id in state.element_ids:
+            element = state.elements.get(
+                element_id
+            )
+
+            if element is None:
+                continue
+
+            signature.append(
+                (
+                    self._canonical_element_role(
+                        element.role
+                    ),
+                    self._normalize_element_text(
+                        element.name
+                    ),
+                )
+            )
+
+        return tuple(signature)
+
+
+    def _rebind_actions(
+        self,
+        actions: list[GUIAction],
+        old_state: GUIState,
+        new_state: GUIState,
+    ) -> list[GUIAction]:
+        rebound_actions: list[GUIAction] = []
+        seen_raw: set[str] = set()
+
+        for action in actions:
+            rebound_action = self._rebind_action(
+                action=action,
+                old_state=old_state,
+                new_state=new_state,
+            )
+
+            if rebound_action is None:
+                print(
+                    "Controller: Could not safely rebind action:",
+                    action.to_raw(),
+                )
+                continue
+
+            if rebound_action.raw in seen_raw:
+                continue
+
+            rebound_actions.append(
+                rebound_action
+            )
+            seen_raw.add(
+                rebound_action.raw
+            )
+
+        return rebound_actions
+
+
+    def _rebind_action(
+        self,
+        action: GUIAction,
+        old_state: GUIState,
+        new_state: GUIState,
+    ) -> GUIAction | None:
+        """
+        Replace an action's old agent element ID with the ID of the same
+        semantic element in the current observation.
+        """
+        if action.element_id is None:
+            return action
+
+        try:
+            old_element_id = int(
+                action.element_id
+            )
+        except (TypeError, ValueError):
+            return None
+
+        old_element = old_state.elements.get(
+            old_element_id
+        )
+
+        if old_element is None:
+            return None
+
+        old_role = self._canonical_element_role(
+            old_element.role
+        )
+        old_name = self._normalize_element_text(
+            old_element.name
+        )
+
+        candidates: list[GUIElement] = []
+
+        for new_element in new_state.elements.values():
+            new_role = self._canonical_element_role(
+                new_element.role
+            )
+            new_name = self._normalize_element_text(
+                new_element.name
+            )
+
+            if (
+                new_role == old_role
+                and new_name == old_name
+            ):
+                candidates.append(
+                    new_element
+                )
+
+        if not candidates:
+            return None
+
+        if len(candidates) > 1:
+            candidates = (
+                self._disambiguate_element_candidates(
+                    old_element=old_element,
+                    old_state=old_state,
+                    candidates=candidates,
+                    new_state=new_state,
+                )
+            )
+
+        if len(candidates) != 1:
+            print(
+                "Controller: Ambiguous action target:",
+                action.to_raw(),
+                "role=",
+                old_role,
+                "name=",
+                repr(old_name),
+                "matches=",
+                len(candidates),
+            )
+            return None
+
+        new_element_id = candidates[
+            0
+        ].element_id
+
+        rebound_raw = re.sub(
+            r"^([a-z_]+\s+\[)\d+(\])",
+            rf"\g<1>{new_element_id}\2",
+            action.to_raw(),
+            count=1,
+        )
+
+        if rebound_raw == action.to_raw():
+            # The ID may already be correct.
+            return action
+
+        try:
+            return GUIAction.from_raw(
+                rebound_raw
+            )
+        except Exception as exc:
+            print(
+                "Controller: Failed to rebuild action:",
+                rebound_raw,
+                exc,
+            )
+            return None   
+        
+    def _disambiguate_element_candidates(
+        self,
+        old_element: GUIElement,
+        old_state: GUIState,
+        candidates: list[GUIElement],
+        new_state: GUIState,
+    ) -> list[GUIElement]:
+        """
+        Resolve duplicate role/name elements using only lightweight structural
+        context.
+
+        First use the nearest named table row. If that is unavailable, use the
+        named ancestor path. Complete row contents are not stored.
+        """
+        old_row_name = self._nearest_named_row(
+            element=old_element,
+            state=old_state,
+        )
+
+        if old_row_name:
+            row_matches = [
+                candidate
+                for candidate in candidates
+                if self._nearest_named_row(
+                    element=candidate,
+                    state=new_state,
+                )
+                == old_row_name
+            ]
+
+            if len(row_matches) == 1:
+                return row_matches
+
+            if row_matches:
+                candidates = row_matches
+
+        old_ancestor_path = (
+            self._named_ancestor_path(
+                element=old_element,
+                state=old_state,
+            )
+        )
+
+        path_matches = [
+            candidate
+            for candidate in candidates
+            if self._named_ancestor_path(
+                element=candidate,
+                state=new_state,
+            )
+            == old_ancestor_path
+        ]
+
+        if path_matches:
+            return path_matches
+
+        return candidates
+
+
+    def _nearest_named_row(
+        self,
+        element: GUIElement,
+        state: GUIState,
+    ) -> str | None:
+        current: GUIElement | None = element
+
+        while current is not None:
+            role = self._canonical_element_role(
+                current.role
+            )
+
+            if role == "tablerow":
+                return self._row_identifier(
+                    row=current,
+                    state=state,
+                )
+
+            if current.parent_id is None:
+                return None
+
+            current = state.elements.get(
+                current.parent_id
+            )
+
+        return None
+
+
+    def _row_identifier(
+        self,
+        row: GUIElement,
+        state: GUIState,
+    ) -> str | None:
+        """
+        Build a temporary identifier from meaningful names inside the row.
+
+        It is calculated only when rebinding ambiguous elements and is not
+        permanently stored with every action.
+        """
+        names: list[str] = []
+        pending = list(row.children_ids)
+
+        while pending:
+            child_id = pending.pop(0)
+            child = state.elements.get(child_id)
+
+            if child is None:
+                continue
+
+            name = self._normalize_element_text(
+                child.name
+            )
+
+            if name and name not in names:
+                names.append(name)
+
+            pending.extend(child.children_ids)
+
+        if not names:
+            return None
+
+        return " | ".join(names)
+
+
+    def _named_ancestor_path(
+        self,
+        element: GUIElement,
+        state: GUIState,
+        max_depth: int = 5,
+    ) -> tuple[tuple[str, str], ...]:
+        """
+        Return a small stable structural context for duplicate elements.
+        """
+        path: list[
+            tuple[str, str]
+        ] = []
+
+        parent_id = element.parent_id
+
+        while (
+            parent_id is not None
+            and len(path) < max_depth
+        ):
+            parent = state.elements.get(
+                parent_id
+            )
+
+            if parent is None:
+                break
+
+            parent_role = (
+                self._canonical_element_role(
+                    parent.role
+                )
+            )
+            parent_name = (
+                self._normalize_element_text(
+                    parent.name
+                )
+            )
+
+            if parent_name:
+                path.append(
+                    (
+                        parent_role,
+                        parent_name,
+                    )
+                )
+
+            parent_id = parent.parent_id
+
+        return tuple(path)
+
+
+    @staticmethod
+    def _normalize_element_text(
+        value: str,
+    ) -> str:
+        return re.sub(
+            r"\s+",
+            " ",
+            value,
+        ).strip().casefold()
+
+
+    @staticmethod
+    def _canonical_element_role(
+        role: str,
+    ) -> str:
+        normalized_role = role.strip().casefold()
+
+        role_mapping = {
+            "row": "tablerow",
+            "tablerow": "tablerow",
+            "layouttablerow": "tablerow",
+
+            "cell": "tablecell",
+            "gridcell": "tablecell",
+            "layouttablecell": "tablecell",
+            "columnheader": "tablecell",
+            "rowheader": "tablecell",
+        }
+
+        return role_mapping.get(
+            normalized_role,
+            normalized_role,
+        )     
 
     def _prepare_untried_actions(
         self,

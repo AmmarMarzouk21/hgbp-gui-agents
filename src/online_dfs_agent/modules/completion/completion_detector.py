@@ -6,10 +6,12 @@ import textwrap
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 from online_dfs_agent.utils.helper_functions import *
+import time
 
-from online_dfs_agent.modules.llm.llm_client import (
+from online_dfs_agent.llm.llm_client import (
     LLMClientProtocol,
     OpenAICompatibleLLMClient,
+    OllamaNativeLLMClient
 )
 
 if TYPE_CHECKING:
@@ -77,10 +79,11 @@ class LLMCompletionDetector:
     """
 
     llm_client: LLMClientProtocol = field(
-        default_factory=OpenAICompatibleLLMClient
+        default_factory=OllamaNativeLLMClient
     )
     temperature: float = 0.0
-    max_tokens: int = 512
+    max_tokens: int = 12500
+    reasoning_effort: str = "medium"
 
     max_current_observation_chars: int = 35000
     max_previous_observation_chars: int = 8000
@@ -89,13 +92,16 @@ class LLMCompletionDetector:
         self,
         context: CompletionContext,
     ) -> CompletionResult:
+        start_time = time.time()
         response = self.llm_client.chat(
             system_prompt=self._system_prompt(),
             user_prompt=self._user_prompt(context),
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            reasoning_effort=self.reasoning_effort
         )
-
+        time_taken = time.time() - start_time
+        print(f"LLMCompletionDetector: LLM response time: {time_taken:.2f} seconds")
         return self._parse_response(response)
 
     def _system_prompt(self) -> str:
@@ -148,9 +154,9 @@ class LLMCompletionDetector:
             """
         ).strip()
 
-        print("--- Completion Detector User Prompt ---")
-        print(full_prompt)
-        print("--- End of Completion Detector User Prompt ---")
+        # print("--- Completion Detector User Prompt ---")
+        # print(full_prompt)
+        # print("--- End of Completion Detector User Prompt ---")
 
         return full_prompt
 
