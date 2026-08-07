@@ -1,11 +1,17 @@
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Protocol
 
 from online_dfs_agent.modules.actions.gui_action import GUIAction
-from online_dfs_agent.modules.state.gui_state import GUIState
+from online_dfs_agent.modules.actions.semantic_action_rebinder import (
+    ActionRebindingError,
+    canonical_element_role,
+    normalize_element_text,
+    rebind_action,
+)
+from online_dfs_agent.modules.state.gui_state import (
+    GUIState,
+)
 from online_dfs_agent.modules.memory.state_memory import StateMemory
 from online_dfs_agent.modules.memory.failure_memory import FailureMemory
 from online_dfs_agent.modules.completion.completion_context import CompletionContext
@@ -93,6 +99,10 @@ class OnlineDFSController:
     action_generator: ActionGeneratorProtocol = field(
         default_factory=LLMActionGenerator
     )
+    
+    bound_state_by_id: dict[str, GUIState] = field(
+        default_factory=dict
+    )
 
     result: dict[tuple[str, GUIAction], str] = field(default_factory=dict)
     untried: dict[str, list[GUIAction]] = field(default_factory=dict)
@@ -115,6 +125,8 @@ class OnlineDFSController:
         self.untried.clear()
         self.unbacktracked.clear()
         self.state_memory.reset()
+        self.bound_state_by_id.clear()
+
 
         self.previous_state_id = None
         self.previous_action = None
@@ -133,6 +145,12 @@ class OnlineDFSController:
 
         The runner should call this once for each current observed GUIState.
         """
+        
+        self._refresh_saved_actions_for_current_layout(
+            state
+        )
+
+        
         print("Controller: Current untried length:", len(self.untried.get(state.state_id, [])))
         print("Controller: Current unbacktracked length:", len(self.unbacktracked.get(state.state_id, [])))
         print("Controller: Current known transitions:", len(self.result))
@@ -191,15 +209,7 @@ class OnlineDFSController:
 
         if target_state is not None:
             print("Controller: Backtracking from state id:", state.state_id, "to target state id:", target_state.state_id)
-            print("Controller: Saving failed path...")
-            self.failure_memory.add_failed_path(
-                source_state_id=state.state_id,
-                target_state_id=target_state.state_id,
-                path_actions=state.path_actions,
-                reason=f"state exhausted, backtrack to {target_state.state_id}",
-                step_count=self.step_count,
-                backtrack_count=self.backtrack_count,
-            )
+            self._record_backtrack_path(state, target_state, action_generator_context)
             
             self._clear_pending_transition()
             self.backtrack_count += 1
@@ -217,6 +227,11 @@ class OnlineDFSController:
             source_state_id=state.state_id,
             target_state_id=None,
             path_actions=state.path_actions,
+            failed_branch_actions=state.path_actions,
+            failed_branch_descriptions=tuple(
+                record.as_text()
+                for record in action_generator_context.action_history
+            ),
             reason="state exhausted and no backtracking target remains",
             step_count=self.step_count,
             backtrack_count=self.backtrack_count,
@@ -225,6 +240,51 @@ class OnlineDFSController:
         return self._done_failure(
             state=state,
             reason="state exhausted and no backtracking target remains",
+        )
+
+    def _record_backtrack_path(self, 
+                               state, 
+                               target_state,                       
+                               action_generator_context: ActionGenerationContext
+    ) -> None:
+        print("Controller: Saving failed path...")
+        # Find the path prefix shared by the current state and the state
+        # to which DFS will backtrack.
+        common_prefix_length = 0
+
+        for current_action, target_action in zip(
+            state.path_actions,
+            target_state.path_actions,
+        ):
+            if current_action != target_action:
+                break
+
+            common_prefix_length += 1
+
+        # Only this suffix is being abandoned.
+        failed_branch_actions = state.path_actions[
+            common_prefix_length:
+        ]
+
+        # The semantic action history is aligned with state.path_actions.
+        failed_branch_records = (
+            action_generator_context.action_history[
+                common_prefix_length:
+            ]
+        )
+
+        self.failure_memory.add_failed_path(
+            source_state_id=state.state_id,
+            target_state_id=target_state.state_id,
+            path_actions=state.path_actions,
+            failed_branch_actions=failed_branch_actions,
+            failed_branch_descriptions=tuple(
+                record.as_text()
+                for record in failed_branch_records
+            ),
+            reason="state exhausted",
+            step_count=self.step_count,
+            backtrack_count=self.backtrack_count,
         )
 
     def _record_arrival(self, current_state: GUIState) -> None:
@@ -257,6 +317,169 @@ class OnlineDFSController:
                 )
 
         self._clear_pending_transition()
+        
+        
+    def _refresh_saved_actions_for_current_layout(
+        self,
+        state: GUIState,
+    ) -> None:
+        """
+        Rebind remaining saved actions when the same logical state is
+        observed with a different accessibility-element ordering.
+
+        The state_id may be equal because table rows are sorted only in the
+        canonical hashing representation. The real observation and its agent
+        IDs may still have a different order.
+        """
+        previous_state = self.bound_state_by_id.get(
+            state.state_id
+        )
+
+        if previous_state is None:
+            self.bound_state_by_id[
+                state.state_id
+            ] = state
+            return
+
+        if not self._element_layout_changed(
+            previous_state,
+            state,
+        ):
+            # Keep the latest browser-ID mapping even when agent layout
+            # did not change.
+            self.bound_state_by_id[
+                state.state_id
+            ] = state
+            return
+
+        print(
+            "Controller: Same state ID reached with "
+            "different element ordering:",
+            state.state_id,
+        )
+
+        saved_actions = self.untried.get(
+            state.state_id
+        )
+
+        if saved_actions is not None:
+            rebound_actions = self._rebind_actions(
+                actions=saved_actions,
+                old_state=previous_state,
+                new_state=state,
+            )
+
+            self.untried[
+                state.state_id
+            ] = rebound_actions
+
+            print(
+                "Controller: Rebound",
+                len(rebound_actions),
+                "of",
+                len(saved_actions),
+                "remaining actions.",
+            )
+
+        self.bound_state_by_id[
+            state.state_id
+        ] = state
+
+
+    def _element_layout_changed(
+        self,
+        old_state: GUIState,
+        new_state: GUIState,
+    ) -> bool:
+        """
+        Detect whether stable agent IDs may now refer to different elements.
+
+        Browser IDs are intentionally ignored because the action binder already
+        handles changes in browser IDs.
+        """
+        return (
+            self._element_layout_signature(
+                old_state
+            )
+            != self._element_layout_signature(
+                new_state
+            )
+        )
+
+
+    def _element_layout_signature(
+        self,
+        state: GUIState,
+    ) -> tuple[tuple[str, str], ...]:
+        """
+        Represent the sequence of semantic elements in accessibility-tree order.
+
+        A table-row reorder changes this sequence, while changing Chromium
+        browser IDs does not.
+        """
+        signature: list[
+            tuple[str, str]
+        ] = []
+
+        for element_id in state.element_ids:
+            element = state.elements.get(
+                element_id
+            )
+
+            if element is None:
+                continue
+
+            signature.append(
+                (
+                    canonical_element_role(
+                        element.role
+                    ),
+                    normalize_element_text(
+                        element.name
+                    ),
+                )
+            )
+
+        return tuple(signature)
+
+
+    def _rebind_actions(
+        self,
+        actions: list[GUIAction],
+        old_state: GUIState,
+        new_state: GUIState,
+    ) -> list[GUIAction]:
+        rebound_actions: list[GUIAction] = []
+        seen_raw: set[str] = set()
+
+        for action in actions:
+            try:
+                rebound_action = rebind_action(
+                    action=action,
+                    old_state=old_state,
+                    new_state=new_state,
+                )
+            except ActionRebindingError as exc:
+                print(
+                    "Controller: Could not safely rebind action:",
+                    action.to_raw(),
+                    exc,
+                )
+                continue
+
+
+            if rebound_action.raw in seen_raw:
+                continue
+
+            rebound_actions.append(
+                rebound_action
+            )
+            seen_raw.add(
+                rebound_action.raw
+            )
+
+        return rebound_actions
+
 
     def _prepare_untried_actions(
         self,

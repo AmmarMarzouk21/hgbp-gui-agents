@@ -67,7 +67,7 @@ class CompletionContext:
 
         return (
             f"(Is Complete: {self.last_completion_result.is_complete}\n"
-            f"Confidence: {self.last_completion_result.confidence}\n"
+            f"Confidence: {self.last_completion_result.completion_confidence}\n"
             f"Reason: {self.last_completion_result.reason}\n"
             f"Final Answer: {self.last_completion_result.final_answer})"
         )

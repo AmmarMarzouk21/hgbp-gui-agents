@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 from browser_env import ScriptBrowserEnv
 
+import time
+
 from online_dfs_agent.env.webarena_adapter import WebArenaAdapter
 from online_dfs_agent.modules.actions.action_generator_context import (
     ActionGenerationContext,
@@ -28,10 +30,13 @@ from online_dfs_agent.modules.execution.executor import (
 )
 from online_dfs_agent.modules.memory.episode_trace import EpisodeTrace
 from online_dfs_agent.modules.memory.execution_memory import ExecutionMemory
+from online_dfs_agent.modules.planning import planner
 from online_dfs_agent.modules.planning.planner import LLMPlanner
 from online_dfs_agent.modules.planning.task_plan import TaskPlan
 from online_dfs_agent.modules.state.gui_state import GUIState
 from online_dfs_agent.modules.state.state_observer import StateObserver
+
+from online_dfs_agent.evaluation.local_fuzzy_judge import install_webarena_local_judges
 
 
 @dataclass(frozen=True)
@@ -52,7 +57,8 @@ class PipelineRunResult:
     decisions: int
     final_state_id: str
     final_url: str | None
-
+    # None means the run stopped without being evaluated,
+    validator_score: float | None = None
 
 def build_completion_context(
     *,
@@ -83,7 +89,7 @@ def build_action_generation_context(
     return ActionGenerationContext(
         task_instruction=task_instruction,
         current_state=state,
-        action_history=execution_memory.action_history(),
+        action_history=execution_memory.semantic_action_history(),
         observation_history=execution_memory.observation_history(),
         plan=plan,
         failed_paths=tuple(controller.failure_memory.failed_paths),
@@ -95,29 +101,81 @@ def update_execution_memory(
     execution_memory: ExecutionMemory,
     execution_result: ExecutionResult,
 ) -> None:
-    """Keep ExecutionMemory synchronized with the current real path."""
+    """
+    Keep ExecutionMemory synchronized with the current logical DFS path.
+    """
+
     if execution_result.mode == ExecutionMode.RESET:
         execution_memory.reset()
-        execution_memory.add_state(execution_result.state)
+        execution_memory.add_state(
+            execution_result.state
+        )
         return
 
     if execution_result.mode == ExecutionMode.EXPLORE:
-        for action in execution_result.executed_actions:
-            execution_memory.add_action(action)
-        execution_memory.add_state(execution_result.state)
+        if (
+            len(execution_result.executed_actions)
+            != len(
+                execution_result.executed_action_records
+            )
+        ):
+            raise ValueError(
+                "Executed actions and semantic action records "
+                "have different lengths."
+            )
+
+        for action, record in zip(
+            execution_result.executed_actions,
+            execution_result.executed_action_records,
+        ):
+            execution_memory.add_action(
+                action=action,
+                record=record,
+            )
+
+        execution_memory.add_state(
+            execution_result.state
+        )
         return
 
-    if execution_result.mode == ExecutionMode.BACKTRACK_REPLAY:
+    if (
+        execution_result.mode
+        == ExecutionMode.BACKTRACK_REPLAY
+    ):
         execution_memory.reset()
-        for action in execution_result.executed_actions:
-            execution_memory.add_action(action)
-        execution_memory.add_state(execution_result.state)
+
+        if (
+            len(execution_result.executed_actions)
+            != len(
+                execution_result.executed_action_records
+            )
+        ):
+            raise ValueError(
+                "Replayed actions and semantic action records "
+                "have different lengths."
+            )
+
+        for action, record in zip(
+            execution_result.executed_actions,
+            execution_result.executed_action_records,
+        ):
+            execution_memory.add_action(
+                action=action,
+                record=record,
+            )
+
+        execution_memory.add_state(
+            execution_result.state
+        )
         return
 
     if execution_result.mode == ExecutionMode.NO_OP:
         return
 
-    raise ValueError(f"Unknown execution mode: {execution_result.mode}")
+    raise ValueError(
+        f"Unknown execution mode: "
+        f"{execution_result.mode}"
+    )
 
 
 def run_pipeline(
@@ -143,7 +201,10 @@ def run_pipeline(
     planner = planner or LLMPlanner()
     completion_detector = completion_detector or LLMCompletionDetector()
     action_generator = action_generator or LLMActionGenerator()
-
+    install_webarena_local_judges(
+        planner.llm_client
+    )
+    
     controller = OnlineDFSController(
         completion_detector=completion_detector,
         action_generator=action_generator,
@@ -158,6 +219,9 @@ def run_pipeline(
 
     try:
         print("Starting full pipeline run...")
+        print("LLM Client Model:", planner.llm_client.model)
+        
+        start_time = time.time()
 
         reset_result = executor.reset_to_initial_state()
         update_execution_memory(
@@ -181,6 +245,7 @@ def run_pipeline(
         print(plan.as_text())
 
         for decision_index in range(1, config.max_dfs_decisions + 1):
+            start_time_decision = time.time()
             print("=" * 100)
             print(f"\n--- DFS Decision {decision_index} ---")
             print("=" * 100)
@@ -224,17 +289,103 @@ def run_pipeline(
 
             if decision.is_done:
                 print(
-                    "DFS Controller indicates the task is done. "
-                    "Stopping execution."
+                    "DFS Controller indicates the task is done."
                 )
+                
+                if not decision.is_success:
+                    print(
+                        "Controller ended in failure; "
+                        "skipping WebArena validator."
+                    )
+
+                    return PipelineRunResult(
+                        task_id=config.task_id,
+                        success=False,
+                        final_answer=decision.final_answer,
+                        reason=decision.reason,
+                        decisions=decision_index,
+                        final_state_id=state.state_id,
+                        final_url=state.url,
+                        validator_score=0.0,
+                    )
+                
+                
+                print(
+                    "Running local WebArena validator..."
+                )
+
+                # Save these before validation because some WebArena
+                # evaluators may navigate the live browser.
+                final_state_id = state.state_id
+                final_url = state.url
+
+                trajectory = (
+                    episode_trace.to_webarena_trajectory(
+                        final_answer=decision.final_answer,
+                    )
+                )
+
+                try:
+                    validator_score = (
+                        adapter.evaluate_success(
+                            trajectory
+                        )
+                    )
+                except Exception as exc:
+                    print(
+                        "WebArena validator failed:",
+                        repr(exc),
+                    )
+
+                    return PipelineRunResult(
+                        task_id=config.task_id,
+                        success=False,
+                        final_answer=decision.final_answer,
+                        reason=(
+                            f"{decision.reason}; "
+                            f"WebArena validator error: "
+                            f"{exc}"
+                        ),
+                        decisions=decision_index,
+                        final_state_id=final_state_id,
+                        final_url=final_url,
+                        validator_score=None,
+                    )
+
+                validator_success = (
+                    validator_score == 1.0
+                )
+
+                print(
+                    "WebArena validator score:",
+                    validator_score,
+                )
+                print(
+                    "WebArena validator result:",
+                    (
+                        "PASS"
+                        if validator_success
+                        else "FAIL"
+                    ),
+                )
+
                 return PipelineRunResult(
                     task_id=config.task_id,
-                    success=decision.is_success,
+
+                    # Official WebArena result, not the
+                    # completion detector's own confidence.
+                    success=validator_success,
+
                     final_answer=decision.final_answer,
-                    reason=decision.reason,
+                    reason=(
+                        f"{decision.reason}; "
+                        f"WebArena validator score="
+                        f"{validator_score:.3f}"
+                    ),
                     decisions=decision_index,
-                    final_state_id=state.state_id,
-                    final_url=state.url,
+                    final_state_id=final_state_id,
+                    final_url=final_url,
+                    validator_score=validator_score,
                 )
 
             print("Executing DFS Decision...")
@@ -247,6 +398,11 @@ def run_pipeline(
             )
             state = execution_result.state
 
+            end_time_decision = time.time()
+            print(
+                f"Decision {decision_index} time: "
+                f"{end_time_decision - start_time_decision:.2f} seconds."
+            )
             if execution_result.done:
                 return PipelineRunResult(
                     task_id=config.task_id,
@@ -261,6 +417,8 @@ def run_pipeline(
                     final_url=state.url,
                 )
 
+        end_time = time.time()
+        print(f"Total time: {end_time - start_time:.2f} seconds.")
         return PipelineRunResult(
             task_id=config.task_id,
             success=False,

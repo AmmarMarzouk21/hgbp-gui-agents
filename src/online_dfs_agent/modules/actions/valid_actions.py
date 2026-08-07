@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import random
 import re
 from dataclasses import dataclass
 
-from online_dfs_agent.modules.actions.gui_action import GUIAction
+from online_dfs_agent.modules.actions.action_generator_context import (
+    ActionHistoryRecord,
+)
+from online_dfs_agent.modules.actions.gui_action import (
+    ActionTypes,
+    GUIAction,
+)
 from online_dfs_agent.modules.state.gui_state import GUIElement, GUIState
 from online_dfs_agent.utils.constants import (
     MAX_PAGE_NUMBER,
@@ -16,18 +23,19 @@ CLICKABLE_ROLES = frozenset(
     {
         "button",
         "link",
-        "checkbox",
-        "radio",
-        "combobox",
-        "menuitem",
+        # "checkbox",
+        # "radio",
+        # "combobox",
+        # "menuitem",
         "menuitemcheckbox",
         "menuitemradio",
         "option",
         "tab",
         "treeitem",
-        "switch",
-        "slider",
-        "spinbutton",
+        # "switch",
+        # "slider",
+        # "spinbutton",
+        "generic",
         # "textbox",
         # "searchbox",
     }
@@ -55,6 +63,21 @@ TYPEABLE_ROLES = frozenset(
     }
 )
 
+TABLE_ROLES = frozenset(
+    {
+        "table",
+        "grid",
+        "treegrid",
+    }
+)
+
+ROW_ROLES = frozenset(
+    {
+        "row",
+        "tablerow",
+    }
+)
+
 
 @dataclass
 class ValidActions:
@@ -75,6 +98,9 @@ class ValidActions:
 
     dummy_text: str = "dummy"
     dummy_stop_answer: str = "done"
+    
+    # For large tables, generate actions only for the first data rows.
+    max_rows_per_table: int = 20
 
     include_click: bool = True
     include_hover: bool = False
@@ -95,7 +121,10 @@ class ValidActions:
 
     # If a textbox already contains a value, do not generate another
     # type action for it.
-    skip_filled_text_inputs: bool = True
+    skip_filled_text_inputs: bool = False
+    
+    randomize_action_order: bool = False
+    action_order_seed: int = 1
 
     scroll_directions: tuple[str, ...] = (
         "down",
@@ -105,27 +134,41 @@ class ValidActions:
     # 1 means type and then press Enter. For now, only generate normal
     # typing actions because Enter can submit forms prematurely.
     type_enter_flags: tuple[int, ...] = (0,)
+    
 
     def get_available_actions(
         self,
         state: GUIState,
+        last_action_record: ActionHistoryRecord | None = None,
     ) -> list[GUIAction]:
         raw_actions: list[str] = []
 
         raw_actions.extend(
-            self._element_actions(state)
+            self._element_actions(
+                state=state,
+                last_action_record=last_action_record,
+            )
         )
         raw_actions.extend(
             self._global_actions(state)
         )
 
-        return self._to_gui_actions(raw_actions)
+        actions = self._to_gui_actions(raw_actions)
+        if self.randomize_action_order:
+            random.seed(self.action_order_seed)
+            random.shuffle(actions)
+        return actions
 
     def _element_actions(
         self,
         state: GUIState,
+        last_action_record: ActionHistoryRecord | None = None,
     ) -> list[str]:
         raw_actions: list[str] = []
+
+        excluded_row_ids = (
+            self._excluded_table_row_ids(state)
+        )
 
         seen_click_targets: set[int] = set()
         seen_hover_targets: set[int] = set()
@@ -138,6 +181,13 @@ class ValidActions:
             element = state.elements.get(element_id)
 
             if element is None:
+                continue
+            
+            if self._is_inside_excluded_row(
+                element=element,
+                state=state,
+                excluded_row_ids=excluded_row_ids,
+            ):
                 continue
 
             if self.include_click:
@@ -154,6 +204,10 @@ class ValidActions:
                     click_target is not None
                     and click_target.element_id
                     not in seen_click_targets
+                    and not self._repeats_last_click(
+                        element=click_target,
+                        last_action_record=last_action_record,
+                    )
                 ):
                     raw_actions.append(
                         f"click [{click_target.element_id}]"
@@ -199,6 +253,185 @@ class ValidActions:
                     )
 
         return raw_actions
+    
+    
+    def _repeats_last_click(
+        self,
+        element: GUIElement,
+        last_action_record: ActionHistoryRecord | None,
+    ) -> bool:
+        """
+        Remove an immediate repeated click when both the accessibility
+        element ID and element name are unchanged.
+        """
+        if last_action_record is None:
+            return False
+
+        previous_action = last_action_record.action
+
+        if previous_action.action_type != ActionTypes.CLICK:
+            return False
+
+        if previous_action.element_id is None:
+            return False
+
+        if str(previous_action.element_id) != str(element.element_id):
+            return False
+
+        previous_name = self._normalize_element_name(
+            last_action_record.target_name or ""
+        )
+        current_name = self._normalize_element_name(
+            element.name
+        )
+
+        if not previous_name or not current_name:
+            return False
+
+        return previous_name == current_name
+
+
+    @staticmethod
+    def _normalize_element_name(
+        value: str,
+    ) -> str:
+        return re.sub(
+            r"\s+",
+            " ",
+            value,
+        ).strip().casefold()
+    
+    def _excluded_table_row_ids(
+        self,
+        state: GUIState,
+    ) -> set[int]:
+        """
+        Return data-row IDs that occur after the configured table-row limit.
+
+        Header rows containing columnheader elements are not counted as
+        data rows.
+        """
+        rows_by_table: dict[
+            int,
+            list[GUIElement],
+        ] = {}
+
+        for element_id in state.element_ids:
+            element = state.elements.get(element_id)
+
+            if element is None:
+                continue
+
+            if element.role.lower() not in ROW_ROLES:
+                continue
+
+            table = self._nearest_table(
+                element=element,
+                state=state,
+            )
+
+            if table is None:
+                continue
+
+            if self._row_contains_column_header(
+                row=element,
+                state=state,
+            ):
+                continue
+
+            rows_by_table.setdefault(
+                table.element_id,
+                [],
+            ).append(element)
+
+        excluded_row_ids: set[int] = set()
+
+        for rows in rows_by_table.values():
+            if len(rows) <= self.max_rows_per_table:
+                continue
+
+            for row in rows[
+                self.max_rows_per_table:
+            ]:
+                excluded_row_ids.add(
+                    row.element_id
+                )
+
+        return excluded_row_ids
+
+
+    def _nearest_table(
+        self,
+        element: GUIElement,
+        state: GUIState,
+    ) -> GUIElement | None:
+        """
+        Find the nearest table ancestor of an element.
+        """
+        parent_id = element.parent_id
+
+        while parent_id is not None:
+            parent = state.elements.get(parent_id)
+
+            if parent is None:
+                return None
+
+            if parent.role.lower() in TABLE_ROLES:
+                return parent
+
+            parent_id = parent.parent_id
+
+        return None
+
+
+    def _row_contains_column_header(
+        self,
+        row: GUIElement,
+        state: GUIState,
+    ) -> bool:
+        """
+        Determine whether a row is a table-header row.
+        """
+        pending = list(row.children_ids)
+
+        while pending:
+            child_id = pending.pop(0)
+            child = state.elements.get(child_id)
+
+            if child is None:
+                continue
+
+            if child.role.lower() == "columnheader":
+                return True
+
+            pending.extend(child.children_ids)
+
+        return False
+
+
+    def _is_inside_excluded_row(
+        self,
+        element: GUIElement,
+        state: GUIState,
+        excluded_row_ids: set[int],
+    ) -> bool:
+        """
+        Check whether an element belongs to a table row beyond the limit.
+        """
+        current: GUIElement | None = element
+
+        while current is not None:
+            if current.element_id in excluded_row_ids:
+                return True
+
+            if current.parent_id is None:
+                return False
+
+            current = state.elements.get(
+                current.parent_id
+            )
+
+        return False
 
     def _representative_interaction_target(
         self,
@@ -229,8 +462,18 @@ class ValidActions:
         interactive_chain: list[GUIElement] = []
 
         while current is not None:
-            if current.role.lower() in allowed_roles:
-                interactive_chain.append(current)
+            role = current.role.lower()
+
+            if role in allowed_roles:
+                if role != "generic":
+                    interactive_chain.append(current)
+
+                elif (
+                    current.element_id == element.element_id
+                    and not current.children_ids
+                    and not self._is_noisy_generic(current)
+                ):
+                    interactive_chain.append(current)
 
             if current.parent_id is None:
                 break
@@ -261,6 +504,38 @@ class ValidActions:
             return None
 
         return representative
+
+    @staticmethod
+    def _is_noisy_generic(
+        element: GUIElement,
+    ) -> bool:
+        name = element.name or ""
+
+        # Remove Magento icon glyphs.
+        name = re.sub(
+            r"[\ue000-\uf8ff]",
+            " ",
+            name,
+        )
+        name = re.sub(r"\s+", " ", name).strip()
+
+        if not name:
+            return True
+
+        noise = (
+            "loading",
+            "the information in this tab has been changed",
+            "this tab contains invalid data",
+            "please resolve this before saving",
+            "undefined",
+        )
+
+        normalized = name.casefold()
+
+        return any(
+            item in normalized
+            for item in noise
+        )
 
     @staticmethod
     def _is_disabled(

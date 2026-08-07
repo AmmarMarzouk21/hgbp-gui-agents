@@ -2,138 +2,203 @@ from __future__ import annotations
 
 import json
 import re
+import textwrap
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
+from online_dfs_agent.utils.helper_functions import *
+import time
 
-from online_dfs_agent.modules.llm.llm_client import (
+from online_dfs_agent.llm.llm_client import (
     LLMClientProtocol,
     OpenAICompatibleLLMClient,
+    OllamaNativeLLMClient
 )
 
 if TYPE_CHECKING:
-    from online_dfs_agent.modules.completion.completion_context import CompletionContext
+    from online_dfs_agent.modules.completion.completion_context import (
+        CompletionContext,
+    )
 
 
 @dataclass(frozen=True)
 class CompletionResult:
-    is_complete: bool
-    confidence: float
-    reason: str
+    """
+    Independent judgment of whether the original task is satisfied.
+    """
 
+    is_complete: bool
+    completion_confidence: float
+    reason: str
     final_answer: str | None = None
 
-    completed_substeps: tuple[str, ...] = field(
-        default_factory=tuple
-    )
-    missing_requirements: tuple[str, ...] = field(
-        default_factory=tuple
-    )
-    
     @property
     def is_goal(self) -> bool:
         return self.is_complete
 
 
 class CompletionDetectorProtocol(Protocol):
-    def detect(self, context: CompletionContext) -> CompletionResult:
+    def detect(
+        self,
+        context: CompletionContext,
+    ) -> CompletionResult:
         ...
 
 
 @dataclass
 class MockCompletionDetector:
     """
-    Temporary detector for testing DFS without LLM.
+    Temporary detector for controller tests without an LLM.
     """
 
     always_complete: bool = False
 
-    def detect(self, context: CompletionContext) -> CompletionResult:
+    def detect(
+        self,
+        context: CompletionContext,
+    ) -> CompletionResult:
         return CompletionResult(
             is_complete=self.always_complete,
-            confidence=1.0,
+            completion_confidence=1.0,
             reason="mock completion detector",
+            final_answer=(
+                "The task is complete."
+                if self.always_complete
+                else None
+            ),
         )
 
 
 @dataclass
 class LLMCompletionDetector:
     """
-    LLM-based task completion detector.
+    Judge the original task independently from the generated plan.
 
-    It judges whether the current GUI state satisfies the original task.
-    It should be conservative:
-        - complete only when the task is clearly done
-        - incomplete when unsure
+    The plan guides exploration through the action generator. It is
+    intentionally excluded here so a weak or incorrect plan cannot redefine
+    success.
     """
 
-    llm_client: LLMClientProtocol = field(default_factory=OpenAICompatibleLLMClient)
+    llm_client: LLMClientProtocol = field(
+        default_factory=OllamaNativeLLMClient
+    )
     temperature: float = 0.0
-    max_tokens: int = 512
+    max_tokens: int = 12500
+    reasoning_effort: str = "medium"
 
-    max_current_observation_chars: int = 25000
-    # max_history_actions: int = 10
-    max_history_observations: int = 1
+    max_current_observation_chars: int = 35000
+    max_previous_observation_chars: int = 8000
 
-    def detect(self, context: CompletionContext) -> CompletionResult:
+    def detect(
+        self,
+        context: CompletionContext,
+    ) -> CompletionResult:
+        start_time = time.time()
         response = self.llm_client.chat(
             system_prompt=self._system_prompt(),
             user_prompt=self._user_prompt(context),
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            reasoning_effort=self.reasoning_effort
         )
-
+        time_taken = time.time() - start_time
+        print(f"LLMCompletionDetector: LLM response time: {time_taken:.2f} seconds")
         return self._parse_response(response)
 
     def _system_prompt(self) -> str:
         return (
-            "You are the completion judge of a GUI agent. "
-            "Decide whether the original user task has already been satisfied "
-            "using evidence from the observed GUI states. "
-            "A task is complete when no additional GUI interaction is required "
-            "to fulfill the user's request. "
-            "Reasoning operations such as summarizing, comparing, counting, "
-            "classifying, or combining visible facts do not require another GUI action; "
-            "perform those operations yourself. "
-            "The high-level plan is advisory and is not a mandatory checklist. "
-            "Judge completion from the original task, not merely from whether every "
-            "plan step appears completed. "
-            "Do not decide based only on the page type. A search-results page, table, "
-            "details page, confirmation page, or form may or may not satisfy the task. "
-            "Use only directly observed evidence and do not invent unsupported facts. "
+            "You are the independent completion judge of a GUI agent. "
+            "Judge only whether the exact original user task has been "
+            "satisfied by directly observed GUI evidence. "
+            "Do not use or infer requirements from a planner. "
+            "Do not declare success merely because a related page, entity, "
+            "table, or partial result is visible. "
+            "A task is complete only when no further GUI interaction is "
+            "required to answer or fulfill the exact request. "
+            "You may summarize, compare, count, classify, or combine facts "
+            "that are already observed. "
+            "Never invent unsupported facts. "
+            "When uncertain, return incomplete. "
             "Return JSON only."
         )
 
-    def _user_prompt(self, context: CompletionContext) -> str:
-        current_observation = context.current_state.observation_text[
-            -self.max_current_observation_chars :
-        ]
+    def _user_prompt(
+        self,
+        context: CompletionContext,
+    ) -> str:
+        current_observation = self._truncate_observation(
+            context.current_state.observation_text,
+            self.max_current_observation_chars,
+        )
+        previous_observation = self._previous_distinct_observation(
+            context
+        )
+        
+        full_prompt = textwrap.dedent(
+            f"""
+            Original Main task:
+            {context.task_instruction}
 
-        return f"""
-        Task:
-        {context.task_instruction}
+            Current URL Path:
+            {format_current_url(context.current_state.url)}
 
-        High-level plan:
-        {context.plan_text()}
+            Current page title:
+            {context.current_state.title}
 
-        Last Completion Detector Result:
-        {context.last_completion_result_text()}
+            Previous distinct observation:
+            {previous_observation}
 
-        Recent observations:
-        {context.recent_observation_text(
-            max_observations=self.max_history_observations
-        )}
+            Current observation:
+            {current_observation}
 
-        Current URL:
-        {context.current_state.url}
+            {COMPLETION_DETECTOR_PROMPT}
+            """
+        ).strip()
 
-        Current page title:
-        {context.current_state.title}
+        # print("--- Completion Detector User Prompt ---")
+        # print(full_prompt)
+        # print("--- End of Completion Detector User Prompt ---")
 
-        Current observation:
-        {current_observation}
+        return full_prompt
 
-        {COMPLETION_DETECTOR_PROMPT}
-        """.strip()
+    def _previous_distinct_observation(
+        self,
+        context: CompletionContext,
+    ) -> str:
+        current = context.current_state.observation_text.strip()
+
+        for observation in reversed(
+            context.observation_history
+        ):
+            candidate = observation.strip()
+
+            if not candidate or candidate == current:
+                continue
+
+            return self._truncate_observation(
+                candidate,
+                self.max_previous_observation_chars,
+            )
+
+        return "No distinct previous observation available."
+
+    @staticmethod
+    def _truncate_observation(
+        observation: str,
+        max_chars: int,
+    ) -> str:
+        observation = observation.strip()
+
+        if len(observation) <= max_chars:
+            return observation
+
+        head_size = max_chars * 2 // 3
+        tail_size = max_chars - head_size
+
+        return (
+            observation[:head_size]
+            + "\n\n...[middle of observation omitted]...\n\n"
+            + observation[-tail_size:]
+        )
 
     def _parse_response(
         self,
@@ -141,60 +206,96 @@ class LLMCompletionDetector:
     ) -> CompletionResult:
         data = self._parse_json(response)
 
-        is_complete = bool(
-            data.get("is_complete", False)
-        )
+        raw_is_complete = data.get("is_complete")
+
+        if not isinstance(raw_is_complete, bool):
+            raise ValueError(
+                "Completion response field 'is_complete' "
+                "must be a JSON boolean."
+            )
+
         confidence = self._parse_confidence(
-            data.get("confidence", 0.0)
+            data.get("completion_confidence", 0.0)
         )
-        reason = str(
-            data.get("reason", "")
-        ).strip()
-
-        final_answer: str | None = None
-        raw_final_answer = data.get("final_answer")
-
-        if is_complete and isinstance(raw_final_answer, str):
-            cleaned_answer = raw_final_answer.strip()
-
-            if cleaned_answer:
-                final_answer = cleaned_answer
-
-        completed_substeps = self._parse_string_list(
-            data.get("completed_substeps", [])
+        reason = self._clean_string(
+            data.get("reason")
         )
-        missing_requirements = self._parse_string_list(
-            data.get("missing_requirements", [])
+        raw_final_answer = self._clean_string(
+            data.get("final_answer")
         )
+
+        if not raw_is_complete:
+            return CompletionResult(
+                is_complete=False,
+                completion_confidence=confidence,
+                reason=(
+                    reason
+                    or "The observed GUI evidence is not yet "
+                    "sufficient for the original task."
+                ),
+                final_answer=None,
+            )
+
+        # Every successful judgment must produce something usable by the
+        # pipeline. For action tasks this may be a brief grounded confirmation.
+        if not raw_final_answer:
+            return CompletionResult(
+                is_complete=False,
+                completion_confidence=0.0,
+                reason=(
+                    "Completion was claimed without a non-empty "
+                    "final_answer that answers or confirms the "
+                    "original task."
+                ),
+                final_answer=None,
+            )
 
         return CompletionResult(
-            is_complete=is_complete,
-            confidence=confidence,
-            reason=reason,
-            final_answer=final_answer,
-            completed_substeps=tuple(completed_substeps),
-            missing_requirements=tuple(missing_requirements),
+            is_complete=True,
+            completion_confidence=confidence,
+            reason=(
+                reason
+                or "The observed GUI evidence satisfies the "
+                "original task."
+            ),
+            final_answer=raw_final_answer,
         )
 
-    def _parse_json(self, text: str) -> dict:
+    def _parse_json(
+        self,
+        text: str,
+    ) -> dict:
         text = text.strip()
 
         try:
             parsed = json.loads(text)
         except json.JSONDecodeError:
-            match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+            match = re.search(
+                r"\{.*\}",
+                text,
+                flags=re.DOTALL,
+            )
 
             if not match:
-                raise ValueError(f"Could not parse completion JSON response: {text}")
+                raise ValueError(
+                    "Could not parse completion JSON response: "
+                    f"{text}"
+                )
 
             parsed = json.loads(match.group(0))
 
         if not isinstance(parsed, dict):
-            raise ValueError(f"Completion response must be a JSON object: {text}")
+            raise ValueError(
+                "Completion response must be a JSON object: "
+                f"{text}"
+            )
 
         return parsed
 
-    def _parse_confidence(self, value: object) -> float:
+    @staticmethod
+    def _parse_confidence(
+        value: object,
+    ) -> float:
         try:
             confidence = float(value)
         except (TypeError, ValueError):
@@ -202,103 +303,67 @@ class LLMCompletionDetector:
 
         return max(0.0, min(1.0, confidence))
 
-    def _parse_string_list(self, value: object) -> list[str]:
-        if not isinstance(value, list):
-            return []
+    @staticmethod
+    def _clean_string(
+        value: object,
+    ) -> str | None:
+        if not isinstance(value, str):
+            return None
 
-        result: list[str] = []
+        value = re.sub(r"\s+", " ", value).strip()
 
-        for item in value:
-            if not isinstance(item, str):
-                continue
+        return value or None
 
-            item = item.strip()
-
-            if item:
-                result.append(item)
-
-        return result
-    
-    
 
 COMPLETION_DETECTOR_PROMPT = """
-Determine whether the original user task is already satisfied.
+Determine whether the exact original task is already satisfied.
 
-Completion principle:
-- Return is_complete=true when the available observed evidence is sufficient
-  to fulfill the original task and no further GUI interaction is necessary.
-- Return is_complete=false when a required fact, result, confirmation, or
-  action outcome is still missing.
-- Do not require an additional GUI action merely to analyze, summarize,
-  compare, count, classify, or combine information that is already visible.
-  Perform that reasoning yourself.
+Definitions:
+- completion_confidence estimates how certain you are that the exact task is
+  already fully complete based on the visible GUI evidence.
+- completion_confidence=1.0 means the task is certainly complete and no
+  further GUI interaction is required.
+- completion_confidence=0.0 means the task is certainly not complete.
 
-Evidence rules:
-- Treat the current observation as the primary evidence.
-- Recent observations may support completion only when they contain directly
-  observed information relevant to the same task.
-- Action history alone does not prove that an action succeeded.
-- A clicked button is not evidence of success unless the resulting GUI state
-  shows the expected outcome.
-- Do not guess facts that are not supported by the observations.
-- Do not treat the absence of an item from one visible page, filtered view,
-  or partial result list as proof that the item does not exist.
-- Do not mark a task incomplete only because the current page is a search
-  results page, table, details page, form, or confirmation page. Inspect
-  whether the required evidence or outcome is present.
-
-Task-type rules:
-- Information task:
-  Complete when enough evidence is available to answer the user's question.
-  Produce a concise answer grounded in that evidence.
-- Summary, comparison, or analysis task:
-  Complete when the necessary source information is visible or was directly
-  observed. Perform the requested reasoning in final_answer.
-- Navigation task:
-  Complete when the requested destination, item, or section is visibly reached.
-- Action task:
-  Complete only when the GUI shows evidence that the requested action succeeded.
-- Creation or modification task:
-  Complete only when the resulting state or success confirmation verifies the
-  requested change.
-- Hybrid task:
-  Complete only when both the requested GUI action and the requested information
-  are satisfied.
-
-Plan rules:
-- The plan is guidance, not the definition of success.
-- The original task has priority over the plan.
-- Do not require every plan step when the original task is already satisfied.
-- A remaining plan step such as "analyze", "summarize", "compare", or "return
-  the answer" is not a reason to continue browsing when sufficient evidence
-  is already available.
-
-Final-answer rules:
-- For information, summary, comparison, analysis, and hybrid tasks,
-  final_answer must directly answer the original task.
-- final_answer may synthesize or paraphrase observed evidence.
-- When the user requests an exact value, name, status, or text, preserve the
-  exact visible information.
-- For a pure GUI action task, final_answer may be null.
+Rules:
+- Use only facts or outcomes directly visible in the current observation or
+  the supplied previous distinct observation.
+- The current observation is the primary evidence.
+- Do not use action history, attempted actions, or an assumed plan as proof.
+- A clicked control is not evidence of success unless the resulting GUI state
+  visibly confirms the expected result.
+- A related page, general product list, dashboard, search result, or entity
+  mention is not sufficient unless it provides the exact requested evidence
+  or visibly confirms the requested outcome.
+- Do not treat absence from a partial list or current page as proof that an
+  item does not exist.
+- For an information, summary, comparison, counting, or analysis task:
+  return complete when the observed information is sufficient to construct
+  the requested answer. Perform the reasoning in final_answer.
+- For a navigation task:
+  return complete only when the requested destination is visibly reached.
+- For an action, creation, or modification task:
+  return complete only when the resulting GUI visibly confirms success.
+- When evidence is incomplete, ambiguous, merely related, or unsupported,
+  return is_complete=false.
 - When is_complete=false, final_answer must be null.
-- When is_complete=true, missing_requirements must be empty.
-- missing_requirements must describe concrete missing evidence or outcomes.
-  Do not say that "analysis" or "a summary" is missing when you can perform it
-  from the available evidence.
+- When is_complete=true, final_answer must be a non-empty answer that directly
+  answers the original task. For a pure action task, use a brief grounded
+  confirmation.
+- The reason must briefly identify the decisive visible evidence or the exact
+  evidence/outcome still missing.
 
 Return JSON only using this exact schema:
 {
-    "is_complete": true,
-    "confidence": 0.0,
-    "reason": "short evidence-based reason",
-    "final_answer": "grounded answer, or null",
-    "completed_substeps": ["completed high-level outcome"],
-    "missing_requirements": ["concrete missing requirement"]
+  "is_complete": false,
+  "completion_confidence": 0.0,
+  "reason": "short evidence-based reason",
+  "final_answer": null
 }
 
 Additional rules:
-- confidence must be between 0 and 1.
+- completion_confidence must be between 0 and 1.
 - Use JSON booleans true and false, not strings.
 - No markdown.
 - No explanation outside JSON.
-"""
+""".strip()

@@ -10,21 +10,24 @@ class FailedPathRecord:
     """
     Records a path that caused DFS to backtrack.
 
-    Important:
-    This does not mean every action in the path is bad.
-    It means this explored branch did not lead to task completion before
-    the controller decided to backtrack.
     """
 
     source_state_id: str
     target_state_id: str | None
 
+    # Complete active path at the time of failure.
     path_actions: tuple[GUIAction, ...]
-    reason: str
 
+    reason: str
     depth: int
     step_count: int
     backtrack_count: int
+
+    # Only the suffix abandoned during this backtrack.
+    failed_branch_actions: tuple[GUIAction, ...] = ()
+
+    # Semantic descriptions captured when those actions were executed.
+    failed_branch_descriptions: tuple[str, ...] = ()
 
 
 @dataclass
@@ -51,6 +54,8 @@ class FailureMemory:
         target_state_id: str | None = None,
         step_count: int = 0,
         backtrack_count: int = 0,
+        failed_branch_actions: tuple[GUIAction, ...] = (),
+        failed_branch_descriptions: tuple[str, ...] = (),
     ) -> None:
         self.failed_paths.append(
             FailedPathRecord(
@@ -61,6 +66,8 @@ class FailureMemory:
                 depth=len(path_actions),
                 step_count=step_count,
                 backtrack_count=backtrack_count,
+                failed_branch_actions=failed_branch_actions,
+                failed_branch_descriptions=failed_branch_descriptions,
             )
         )
 
