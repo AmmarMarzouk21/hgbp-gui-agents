@@ -30,10 +30,13 @@ from online_dfs_agent.modules.execution.executor import (
 )
 from online_dfs_agent.modules.memory.episode_trace import EpisodeTrace
 from online_dfs_agent.modules.memory.execution_memory import ExecutionMemory
+from online_dfs_agent.modules.planning import planner
 from online_dfs_agent.modules.planning.planner import LLMPlanner
 from online_dfs_agent.modules.planning.task_plan import TaskPlan
 from online_dfs_agent.modules.state.gui_state import GUIState
 from online_dfs_agent.modules.state.state_observer import StateObserver
+
+from online_dfs_agent.evaluation.local_fuzzy_judge import install_webarena_local_judges
 
 
 @dataclass(frozen=True)
@@ -54,7 +57,8 @@ class PipelineRunResult:
     decisions: int
     final_state_id: str
     final_url: str | None
-
+    # None means the run stopped without being evaluated,
+    validator_score: float | None = None
 
 def build_completion_context(
     *,
@@ -197,7 +201,10 @@ def run_pipeline(
     planner = planner or LLMPlanner()
     completion_detector = completion_detector or LLMCompletionDetector()
     action_generator = action_generator or LLMActionGenerator()
-
+    install_webarena_local_judges(
+        planner.llm_client
+    )
+    
     controller = OnlineDFSController(
         completion_detector=completion_detector,
         action_generator=action_generator,
@@ -282,17 +289,103 @@ def run_pipeline(
 
             if decision.is_done:
                 print(
-                    "DFS Controller indicates the task is done. "
-                    "Stopping execution."
+                    "DFS Controller indicates the task is done."
                 )
+                
+                if not decision.is_success:
+                    print(
+                        "Controller ended in failure; "
+                        "skipping WebArena validator."
+                    )
+
+                    return PipelineRunResult(
+                        task_id=config.task_id,
+                        success=False,
+                        final_answer=decision.final_answer,
+                        reason=decision.reason,
+                        decisions=decision_index,
+                        final_state_id=state.state_id,
+                        final_url=state.url,
+                        validator_score=0.0,
+                    )
+                
+                
+                print(
+                    "Running local WebArena validator..."
+                )
+
+                # Save these before validation because some WebArena
+                # evaluators may navigate the live browser.
+                final_state_id = state.state_id
+                final_url = state.url
+
+                trajectory = (
+                    episode_trace.to_webarena_trajectory(
+                        final_answer=decision.final_answer,
+                    )
+                )
+
+                try:
+                    validator_score = (
+                        adapter.evaluate_success(
+                            trajectory
+                        )
+                    )
+                except Exception as exc:
+                    print(
+                        "WebArena validator failed:",
+                        repr(exc),
+                    )
+
+                    return PipelineRunResult(
+                        task_id=config.task_id,
+                        success=False,
+                        final_answer=decision.final_answer,
+                        reason=(
+                            f"{decision.reason}; "
+                            f"WebArena validator error: "
+                            f"{exc}"
+                        ),
+                        decisions=decision_index,
+                        final_state_id=final_state_id,
+                        final_url=final_url,
+                        validator_score=None,
+                    )
+
+                validator_success = (
+                    validator_score == 1.0
+                )
+
+                print(
+                    "WebArena validator score:",
+                    validator_score,
+                )
+                print(
+                    "WebArena validator result:",
+                    (
+                        "PASS"
+                        if validator_success
+                        else "FAIL"
+                    ),
+                )
+
                 return PipelineRunResult(
                     task_id=config.task_id,
-                    success=decision.is_success,
+
+                    # Official WebArena result, not the
+                    # completion detector's own confidence.
+                    success=validator_success,
+
                     final_answer=decision.final_answer,
-                    reason=decision.reason,
+                    reason=(
+                        f"{decision.reason}; "
+                        f"WebArena validator score="
+                        f"{validator_score:.3f}"
+                    ),
                     decisions=decision_index,
-                    final_state_id=state.state_id,
-                    final_url=state.url,
+                    final_state_id=final_state_id,
+                    final_url=final_url,
+                    validator_score=validator_score,
                 )
 
             print("Executing DFS Decision...")

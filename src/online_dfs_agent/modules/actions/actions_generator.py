@@ -62,7 +62,7 @@ class LLMActionGenerator:
     max_current_observation_chars: int = 35000
     max_history_observation_chars: int = 15000
     max_history_actions: int = 20
-    max_history_observations: int = 1
+    max_history_observations: int = 2
     max_failed_paths: int = 10
     max_candidate_actions: int = 220
     max_selected_actions: int = 10
@@ -164,6 +164,9 @@ class LLMActionGenerator:
         full_prompt = f"""
         Original Task:
         {context.task_instruction}
+        
+        Possible planned Subtasks:
+        {context.plan_text()}
 
         Current URL Path:
         {format_current_url(context.current_state.url)}
@@ -1240,8 +1243,8 @@ Rules:
 - type_values must contain only text values.
 - Never output generic placeholder values such as:
   "dummy", "search text", "text", "query", or "input text".
-- Do not type into a field that already contains the required value.
-- Keep actions that could be related to the exact task, or
+- If textbox or searchbox has wrong text or format, using type action again will automatically replace it.
+- Keep actions that could be related to the exact task, the current plan, or
   necessary immediate navigation.
 - Remove clearly irrelevant actions.
 - Remove obvious no-op actions.

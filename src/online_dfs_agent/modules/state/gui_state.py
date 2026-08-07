@@ -39,6 +39,12 @@ class GUIState:
 
     path_actions: tuple[GUIAction, ...] = ()
     depth: int = 0
+    
+    # Exact state from which each path action was originally executed.
+    path_source_states: tuple["GUIState", ...] = field(
+        default_factory=tuple,
+        repr=False,
+    )
 
     raw_observation: Any | None = None
     metadata: dict[str, Any] = field(default_factory=dict)

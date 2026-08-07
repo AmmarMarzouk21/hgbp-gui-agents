@@ -58,6 +58,9 @@ class StateObserver:
         path_actions: list[GUIAction]
         | tuple[GUIAction, ...]
         | None = None,
+        path_source_states: list[GUIState]
+        | tuple[GUIState, ...]
+        | None = None,
     ) -> GUIState:
         raw_observation_text = self._extract_observation_text(
             observation
@@ -88,6 +91,19 @@ class StateObserver:
         )
 
         path_actions_tuple = tuple(path_actions or ())
+        
+        path_source_states_tuple = tuple(
+            path_source_states or ()
+        )
+
+        if (
+            len(path_actions_tuple)
+            != len(path_source_states_tuple)
+        ):
+            raise ValueError(
+                "path_actions and path_source_states "
+                "must have the same length"
+            )
 
         return GUIState(
             state_id=state_id,
@@ -99,6 +115,7 @@ class StateObserver:
             elements=elements,
             browser_id_by_agent_id=browser_id_by_agent_id,
             path_actions=path_actions_tuple,
+            path_source_states=path_source_states_tuple,
             depth=len(path_actions_tuple),
             raw_observation=observation,
             metadata=info or {},

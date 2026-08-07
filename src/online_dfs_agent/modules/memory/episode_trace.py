@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from browser_env import create_stop_action
+
 
 @dataclass
 class TraceStep:
@@ -12,24 +14,41 @@ class TraceStep:
     reward: float = 0.0
     terminated: bool = False
     truncated: bool = False
-    info: dict[str, Any] = field(default_factory=dict)
+    info: dict[str, Any] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
 class EpisodeTrace:
     """
-    Stores the raw executed episode.
+    Stores the live trajectory that produced the current
+    WebArena state.
+
+    After backtracking, the trace is reset and rebuilt from
+    the replayed path.
     """
 
     initial_observation: Any | None = None
-    steps: list[TraceStep] = field(default_factory=list)
+    initial_info: dict[str, Any] = field(
+        default_factory=dict
+    )
+    steps: list[TraceStep] = field(
+        default_factory=list
+    )
 
     def reset(self) -> None:
         self.initial_observation = None
+        self.initial_info = {}
         self.steps.clear()
 
-    def add_initial_observation(self, observation: Any) -> None:
+    def add_initial_state(
+        self,
+        observation: Any,
+        info: dict[str, Any],
+    ) -> None:
         self.initial_observation = observation
+        self.initial_info = info
 
     def add_step(
         self,
@@ -53,38 +72,84 @@ class EpisodeTrace:
             )
         )
 
-    def to_webarena_trajectory(self) -> list[Any]:
+    def to_webarena_trajectory(
+        self,
+        final_answer: str | None,
+    ) -> list[Any]:
         """
-        Converts to the trajectory format expected by WebArena evaluators:
+        Convert to WebArena's expected format:
 
-            obs0, action0, obs1, action1, obs2, ...
-
-        WebArena evaluators usually need env_action objects, not raw action strings.
+            state0,
+            action0,
+            state1,
+            action1,
+            state2,
+            ...
+            stop_action
         """
         if self.initial_observation is None:
-            return []
+            raise RuntimeError(
+                "Episode trace has no initial observation."
+            )
 
-        trajectory: list[Any] = [self.initial_observation]
+        trajectory: list[Any] = [
+            {
+                "observation": (
+                    self.initial_observation
+                ),
+                "info": self.initial_info,
+            }
+        ]
 
         for step in self.steps:
             if step.env_action is None:
                 continue
 
-            trajectory.append(step.env_action)
-            trajectory.append(step.observation)
+            trajectory.append(
+                step.env_action
+            )
+
+            trajectory.append(
+                {
+                    "observation": (
+                        step.observation
+                    ),
+                    "info": step.info,
+                }
+            )
+
+        trajectory.append(
+            create_stop_action(
+                final_answer or ""
+            )
+        )
 
         return trajectory
 
     def raw_actions(self) -> list[str]:
-        return [step.raw_action for step in self.steps]
+        return [
+            step.raw_action
+            for step in self.steps
+        ]
 
     def observations(self) -> list[Any]:
         if self.initial_observation is None:
-            return [step.observation for step in self.steps]
+            return [
+                step.observation
+                for step in self.steps
+            ]
 
-        return [self.initial_observation] + [step.observation for step in self.steps]
+        return [
+            self.initial_observation,
+            *[
+                step.observation
+                for step in self.steps
+            ],
+        ]
 
-    def last_observation(self) -> Any | None:
+    def last_observation(
+        self,
+    ) -> Any | None:
         if self.steps:
             return self.steps[-1].observation
 
@@ -94,4 +159,7 @@ class EpisodeTrace:
         return len(self.steps)
 
     def is_empty(self) -> bool:
-        return self.initial_observation is None and not self.steps
+        return (
+            self.initial_observation is None
+            and not self.steps
+        )

@@ -121,7 +121,7 @@ class ValidActions:
 
     # If a textbox already contains a value, do not generate another
     # type action for it.
-    skip_filled_text_inputs: bool = True
+    skip_filled_text_inputs: bool = False
     
     randomize_action_order: bool = False
     action_order_seed: int = 1

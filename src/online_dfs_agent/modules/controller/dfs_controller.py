@@ -1,14 +1,15 @@
-from __future__ import annotations
-
-import re
-
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Protocol
 
 from online_dfs_agent.modules.actions.gui_action import GUIAction
+from online_dfs_agent.modules.actions.semantic_action_rebinder import (
+    ActionRebindingError,
+    canonical_element_role,
+    normalize_element_text,
+    rebind_action,
+)
 from online_dfs_agent.modules.state.gui_state import (
-    GUIElement,
     GUIState,
 )
 from online_dfs_agent.modules.memory.state_memory import StateMemory
@@ -430,10 +431,10 @@ class OnlineDFSController:
 
             signature.append(
                 (
-                    self._canonical_element_role(
+                    canonical_element_role(
                         element.role
                     ),
-                    self._normalize_element_text(
+                    normalize_element_text(
                         element.name
                     ),
                 )
@@ -452,18 +453,20 @@ class OnlineDFSController:
         seen_raw: set[str] = set()
 
         for action in actions:
-            rebound_action = self._rebind_action(
-                action=action,
-                old_state=old_state,
-                new_state=new_state,
-            )
-
-            if rebound_action is None:
+            try:
+                rebound_action = rebind_action(
+                    action=action,
+                    old_state=old_state,
+                    new_state=new_state,
+                )
+            except ActionRebindingError as exc:
                 print(
                     "Controller: Could not safely rebind action:",
                     action.to_raw(),
+                    exc,
                 )
                 continue
+
 
             if rebound_action.raw in seen_raw:
                 continue
@@ -477,318 +480,6 @@ class OnlineDFSController:
 
         return rebound_actions
 
-
-    def _rebind_action(
-        self,
-        action: GUIAction,
-        old_state: GUIState,
-        new_state: GUIState,
-    ) -> GUIAction | None:
-        """
-        Replace an action's old agent element ID with the ID of the same
-        semantic element in the current observation.
-        """
-        if action.element_id is None:
-            return action
-
-        try:
-            old_element_id = int(
-                action.element_id
-            )
-        except (TypeError, ValueError):
-            return None
-
-        old_element = old_state.elements.get(
-            old_element_id
-        )
-
-        if old_element is None:
-            return None
-
-        old_role = self._canonical_element_role(
-            old_element.role
-        )
-        old_name = self._normalize_element_text(
-            old_element.name
-        )
-
-        candidates: list[GUIElement] = []
-
-        for new_element in new_state.elements.values():
-            new_role = self._canonical_element_role(
-                new_element.role
-            )
-            new_name = self._normalize_element_text(
-                new_element.name
-            )
-
-            if (
-                new_role == old_role
-                and new_name == old_name
-            ):
-                candidates.append(
-                    new_element
-                )
-
-        if not candidates:
-            return None
-
-        if len(candidates) > 1:
-            candidates = (
-                self._disambiguate_element_candidates(
-                    old_element=old_element,
-                    old_state=old_state,
-                    candidates=candidates,
-                    new_state=new_state,
-                )
-            )
-
-        if len(candidates) != 1:
-            print(
-                "Controller: Ambiguous action target:",
-                action.to_raw(),
-                "role=",
-                old_role,
-                "name=",
-                repr(old_name),
-                "matches=",
-                len(candidates),
-            )
-            return None
-
-        new_element_id = candidates[
-            0
-        ].element_id
-
-        rebound_raw = re.sub(
-            r"^([a-z_]+\s+\[)\d+(\])",
-            rf"\g<1>{new_element_id}\2",
-            action.to_raw(),
-            count=1,
-        )
-
-        if rebound_raw == action.to_raw():
-            # The ID may already be correct.
-            return action
-
-        try:
-            return GUIAction.from_raw(
-                rebound_raw
-            )
-        except Exception as exc:
-            print(
-                "Controller: Failed to rebuild action:",
-                rebound_raw,
-                exc,
-            )
-            return None   
-        
-    def _disambiguate_element_candidates(
-        self,
-        old_element: GUIElement,
-        old_state: GUIState,
-        candidates: list[GUIElement],
-        new_state: GUIState,
-    ) -> list[GUIElement]:
-        """
-        Resolve duplicate role/name elements using only lightweight structural
-        context.
-
-        First use the nearest named table row. If that is unavailable, use the
-        named ancestor path. Complete row contents are not stored.
-        """
-        old_row_name = self._nearest_named_row(
-            element=old_element,
-            state=old_state,
-        )
-
-        if old_row_name:
-            row_matches = [
-                candidate
-                for candidate in candidates
-                if self._nearest_named_row(
-                    element=candidate,
-                    state=new_state,
-                )
-                == old_row_name
-            ]
-
-            if len(row_matches) == 1:
-                return row_matches
-
-            if row_matches:
-                candidates = row_matches
-
-        old_ancestor_path = (
-            self._named_ancestor_path(
-                element=old_element,
-                state=old_state,
-            )
-        )
-
-        path_matches = [
-            candidate
-            for candidate in candidates
-            if self._named_ancestor_path(
-                element=candidate,
-                state=new_state,
-            )
-            == old_ancestor_path
-        ]
-
-        if path_matches:
-            return path_matches
-
-        return candidates
-
-
-    def _nearest_named_row(
-        self,
-        element: GUIElement,
-        state: GUIState,
-    ) -> str | None:
-        current: GUIElement | None = element
-
-        while current is not None:
-            role = self._canonical_element_role(
-                current.role
-            )
-
-            if role == "tablerow":
-                return self._row_identifier(
-                    row=current,
-                    state=state,
-                )
-
-            if current.parent_id is None:
-                return None
-
-            current = state.elements.get(
-                current.parent_id
-            )
-
-        return None
-
-
-    def _row_identifier(
-        self,
-        row: GUIElement,
-        state: GUIState,
-    ) -> str | None:
-        """
-        Build a temporary identifier from meaningful names inside the row.
-
-        It is calculated only when rebinding ambiguous elements and is not
-        permanently stored with every action.
-        """
-        names: list[str] = []
-        pending = list(row.children_ids)
-
-        while pending:
-            child_id = pending.pop(0)
-            child = state.elements.get(child_id)
-
-            if child is None:
-                continue
-
-            name = self._normalize_element_text(
-                child.name
-            )
-
-            if name and name not in names:
-                names.append(name)
-
-            pending.extend(child.children_ids)
-
-        if not names:
-            return None
-
-        return " | ".join(names)
-
-
-    def _named_ancestor_path(
-        self,
-        element: GUIElement,
-        state: GUIState,
-        max_depth: int = 5,
-    ) -> tuple[tuple[str, str], ...]:
-        """
-        Return a small stable structural context for duplicate elements.
-        """
-        path: list[
-            tuple[str, str]
-        ] = []
-
-        parent_id = element.parent_id
-
-        while (
-            parent_id is not None
-            and len(path) < max_depth
-        ):
-            parent = state.elements.get(
-                parent_id
-            )
-
-            if parent is None:
-                break
-
-            parent_role = (
-                self._canonical_element_role(
-                    parent.role
-                )
-            )
-            parent_name = (
-                self._normalize_element_text(
-                    parent.name
-                )
-            )
-
-            if parent_name:
-                path.append(
-                    (
-                        parent_role,
-                        parent_name,
-                    )
-                )
-
-            parent_id = parent.parent_id
-
-        return tuple(path)
-
-
-    @staticmethod
-    def _normalize_element_text(
-        value: str,
-    ) -> str:
-        return re.sub(
-            r"\s+",
-            " ",
-            value,
-        ).strip().casefold()
-
-
-    @staticmethod
-    def _canonical_element_role(
-        role: str,
-    ) -> str:
-        normalized_role = role.strip().casefold()
-
-        role_mapping = {
-            "row": "tablerow",
-            "tablerow": "tablerow",
-            "layouttablerow": "tablerow",
-
-            "cell": "tablecell",
-            "gridcell": "tablecell",
-            "layouttablecell": "tablecell",
-            "columnheader": "tablecell",
-            "rowheader": "tablecell",
-        }
-
-        return role_mapping.get(
-            normalized_role,
-            normalized_role,
-        )     
 
     def _prepare_untried_actions(
         self,
