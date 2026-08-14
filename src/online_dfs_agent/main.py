@@ -7,6 +7,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Mapping
+import os
 
 # Support both:
 #   python -m online_dfs_agent.main
@@ -30,15 +31,40 @@ from online_dfs_agent.pipeline_runner import (
     run_pipeline,
 )
 
+from online_dfs_agent.llm.llm_client import (
+    LLMClientProtocol,
+    OllamaNativeLLMClient,
+    OpenAICompatibleLLMClient,
+)
+
+from online_dfs_agent.modules.actions.actions_generator import LLMActionGenerator
+from online_dfs_agent.modules.completion.completion_detector import LLMCompletionDetector
+from online_dfs_agent.modules.planning.planner import LLMPlanner
 
 DEFAULT_WEBARENA_ROOT = Path.home() / "projects" / "webarena"
 
+DEFAULT_PIPELINE_CONFIG = (
+    Path(__file__).resolve().parents[2]
+    / "config"
+    / "pipeline.json"
+)
+
+DEFAULT_MODEL = "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:UD-Q4_K_XL"
+
+
+@dataclass(frozen=True)
+class LLMRunConfig:
+    client: str = "ollama_native"
+
+    model: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    num_ctx: int | None = None
 
 @dataclass(frozen=True)
 class WebArenaRunConfig:
-    task_id: int
-    task_variables: Mapping[str, object] = field(
-        default_factory=dict
+    llm: LLMRunConfig = field(
+        default_factory=LLMRunConfig
     )
     use_planner: bool = True
     plan_steps: tuple[str, ...] | None = None
@@ -47,7 +73,60 @@ class WebArenaRunConfig:
     headless: bool = False
     current_viewport_only: bool = False
     print_observations: bool = True
+    reset_docker_container: bool = False
+    reset_ui_state: bool = False
 
+def build_llm_client(
+    config: LLMRunConfig,
+) -> LLMClientProtocol:
+    
+    model = (
+        config.model
+        or os.getenv("MODEL_NAME")
+        or DEFAULT_MODEL
+    )
+
+    base_url = (
+        config.base_url
+        or os.getenv("LLM_BASE_URL")
+        or "http://localhost:11434"
+    )
+
+    if config.num_ctx is not None:
+        num_ctx = config.num_ctx
+    else:
+        num_ctx = int(
+            os.getenv(
+                "OLLAMA_NUM_CTX",
+                "64000",
+            )
+        )
+
+    api_key = (
+        config.api_key
+        or os.getenv("OPENAI_API_KEY")
+        or "ollama"
+    )
+    if config.client == "ollama_native":
+        return OllamaNativeLLMClient(
+            model=model,
+            base_url=base_url,
+            num_ctx=num_ctx,
+        )
+
+    if config.client == "openai_compatible":
+        return OpenAICompatibleLLMClient(
+            model=model,
+            base_url=(
+                base_url.rstrip("/")
+                + "/v1"
+            ),
+            api_key=api_key,
+        )
+
+    raise ValueError(
+        f"Unknown LLM client: {config.client}"
+    )
 
 def load_run_config(
     config_path: str | Path,
@@ -72,25 +151,73 @@ def load_run_config(
 
     return run_config_from_mapping(data)
 
+def llm_config_from_mapping(
+    data: Mapping[str, object],
+) -> LLMRunConfig:
+    raw_llm = data.get("llm", {})
+
+    if not isinstance(raw_llm, dict):
+        raise ValueError(
+            "Run config field 'llm' must be an object."
+        )
+
+    client = raw_llm.get(
+        "client",
+        "ollama_native",
+    )
+
+    if client not in {
+        "ollama_native",
+        "openai_compatible",
+    }:
+        raise ValueError(
+            "llm.client must be "
+            "'ollama_native' or "
+            "'openai_compatible'."
+        )
+
+    model = raw_llm.get("model")
+    base_url = raw_llm.get("base_url")
+    api_key = raw_llm.get("api_key")
+    num_ctx = raw_llm.get("num_ctx")
+
+    for name, value in {
+        "model": model,
+        "base_url": base_url,
+        "api_key": api_key,
+    }.items():
+        if (
+            value is not None
+            and not isinstance(value, str)
+        ):
+            raise ValueError(
+                f"llm.{name} must be a string or null."
+            )
+
+    if (
+        num_ctx is not None
+        and (
+            not isinstance(num_ctx, int)
+            or num_ctx <= 0
+        )
+    ):
+        raise ValueError(
+            "llm.num_ctx must be a positive "
+            "integer or null."
+        )
+
+    return LLMRunConfig(
+        client=client,
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        num_ctx=num_ctx,
+    )
 
 def run_config_from_mapping(
     data: Mapping[str, object],
 ) -> WebArenaRunConfig:
-    task_id = data.get("task_id")
-
-    if not isinstance(task_id, int):
-        raise ValueError(
-            "Run config field 'task_id' must be an integer."
-        )
-
-    raw_variables = data.get("task_variables", {})
-
-    if not isinstance(raw_variables, dict):
-        raise ValueError(
-            "Run config field 'task_variables' must be "
-            "a JSON object."
-        )
-
+    
     use_planner = _read_bool(
         data,
         "use_planner",
@@ -103,15 +230,20 @@ def run_config_from_mapping(
 
     if raw_plan_steps is None:
         plan_steps = None
-    elif isinstance(raw_plan_steps, list) and all(
-        isinstance(step, str)
-        for step in raw_plan_steps
+
+    elif (
+        isinstance(raw_plan_steps, list)
+        and all(
+            isinstance(step, str)
+            for step in raw_plan_steps
+        )
     ):
         plan_steps = tuple(
             step.strip()
             for step in raw_plan_steps
             if step.strip()
         )
+
     else:
         raise ValueError(
             "Run config field 'plan_steps' must be null "
@@ -148,35 +280,42 @@ def run_config_from_mapping(
             "Run config field 'webarena_root' "
             "must be a string."
         )
-
-    headless = _read_bool(
-        data,
-        "headless",
-        default=False,
-    )
-    current_viewport_only = _read_bool(
-        data,
-        "current_viewport_only",
-        default=False,
-    )
-    print_observations = _read_bool(
-        data,
-        "print_observations",
-        default=True,
-    )
+        
+    llm = llm_config_from_mapping(data)
 
     return WebArenaRunConfig(
-        task_id=task_id,
-        task_variables=dict(raw_variables),
+        llm=llm,
         use_planner=use_planner,
         plan_steps=plan_steps,
         max_dfs_decisions=max_dfs_decisions,
         webarena_root=Path(
             raw_webarena_root
         ).expanduser(),
-        headless=headless,
-        current_viewport_only=current_viewport_only,
-        print_observations=print_observations,
+        headless=_read_bool(
+            data,
+            "headless",
+            default=False,
+        ),
+        current_viewport_only=_read_bool(
+            data,
+            "current_viewport_only",
+            default=False,
+        ),
+        print_observations=_read_bool(
+            data,
+            "print_observations",
+            default=True,
+        ),
+        reset_docker_container=_read_bool(
+            data,
+            "reset_docker_container",
+            default=False,
+        ),
+        reset_ui_state=_read_bool(
+            data,
+            "reset_ui_state",
+            default=False,
+        ),
     )
 
 
@@ -228,41 +367,53 @@ def load_webarena_task_config(
 
 def render_task_instruction(
     task_config: Mapping[str, object],
-    variables: Mapping[str, object],
 ) -> str:
-    if variables:
-        template = task_config.get("intent_template")
+    # Some WebArena configs may already contain
+    # the completely rendered instruction.
+    intent = task_config.get("intent")
 
-        if not isinstance(template, str):
-            raise KeyError(
-                "Task variables were supplied, but the task "
-                "config has no string 'intent_template'."
-            )
+    if (
+        isinstance(intent, str)
+        and intent.strip()
+    ):
+        return intent.strip()
 
-        rendered = template
-
-        for name, value in variables.items():
-            rendered = rendered.replace(
-                f"{{{{{name}}}}}",
-                str(value),
-            )
-
-        return rendered
-
-    instruction = task_config.get("intent")
-
-    if isinstance(instruction, str):
-        return instruction
-
-    template = task_config.get("intent_template")
-
-    if isinstance(template, str):
-        return template
-
-    raise KeyError(
-        "Task config contains neither a string 'intent' "
-        "nor a string 'intent_template'."
+    template = task_config.get(
+        "intent_template"
     )
+
+    if not isinstance(template, str):
+        raise KeyError(
+            "Task config contains neither a valid "
+            "'intent' nor 'intent_template'."
+        )
+
+    variables = task_config.get(
+        "instantiation_dict",
+        {},
+    )
+
+    if not isinstance(variables, dict):
+        raise ValueError(
+            "WebArena task 'instantiation_dict' "
+            "must be a dictionary."
+        )
+
+    rendered = template
+
+    for name, value in variables.items():
+        rendered = rendered.replace(
+            f"{{{{{name}}}}}",
+            str(value),
+        )
+
+    if "{{" in rendered or "}}" in rendered:
+        raise ValueError(
+            "WebArena task instruction still contains "
+            f"unresolved template variables: {rendered}"
+        )
+
+    return rendered
 
 
 def write_runtime_task_config(
@@ -345,16 +496,19 @@ def build_task_plan(
 
 
 def run_webarena_task(
+    *,
+    task_id: int,
     config: WebArenaRunConfig,
 ) -> PipelineRunResult:
     task_config = load_webarena_task_config(
-        task_id=config.task_id,
+        task_id=task_id,
         webarena_root=config.webarena_root,
     )
 
-    task_instruction = render_task_instruction(
-        task_config=task_config,
-        variables=config.task_variables,
+    task_instruction = (
+        render_task_instruction(
+            task_config
+        )
     )
 
     plan = None
@@ -377,7 +531,7 @@ def run_webarena_task(
         runtime_config_path = (
             write_runtime_task_config(
                 task_config=task_config,
-                task_id=config.task_id,
+                task_id=task_id,
                 webarena_root=config.webarena_root,
                 runtime_directory=Path(
                     temporary_directory
@@ -391,11 +545,27 @@ def run_webarena_task(
                 config.current_viewport_only
             ),
         )
+        
+        llm_client = build_llm_client(
+            config.llm
+        )
+
+        planner = LLMPlanner(
+            llm_client=llm_client
+        )
+
+        completion_detector = LLMCompletionDetector(
+                llm_client=llm_client
+            )
+
+        action_generator = LLMActionGenerator(
+            llm_client=llm_client
+        )
 
         return run_pipeline(
             env=env,
             config=PipelineRunConfig(
-                task_id=config.task_id,
+                task_id=task_id,
                 task_config_path=str(
                     runtime_config_path
                 ),
@@ -408,6 +578,9 @@ def run_webarena_task(
                 ),
             ),
             plan=plan,
+            planner=planner,
+            completion_detector=completion_detector,
+            action_generator=action_generator
         )
 
 
@@ -450,19 +623,22 @@ def apply_cli_overrides(
     base: WebArenaRunConfig | None,
     args: argparse.Namespace,
 ) -> WebArenaRunConfig:
-    if base is None and args.task_id is None:
-        raise ValueError(
-            "Provide --config or --task-id."
-        )
-
-    task_variables = (
-        dict(base.task_variables)
+    reset_docker_container = (
+        base.reset_docker_container
         if base is not None
-        else {}
+        else False
     )
-    task_variables.update(
-        parse_task_variables(args.var)
+    reset_ui_state = (
+        base.reset_ui_state
+        if base is not None
+        else False
     )
+
+    if args.reset_docker_container is not None:
+        reset_docker_container = args.reset_docker_container
+
+    if args.reset_ui_state is not None:
+        reset_ui_state = args.reset_ui_state
 
     plan_steps = (
         tuple(args.plan_step)
@@ -477,21 +653,62 @@ def apply_cli_overrides(
     if args.use_planner is not None:
         use_planner = args.use_planner
     elif args.plan_step is not None:
-        # Supplying CLI plan steps means the caller intends
-        # to use those steps unless --use-planner is explicit.
         use_planner = False
     elif base is not None:
         use_planner = base.use_planner
     else:
         use_planner = True
 
-    config = WebArenaRunConfig(
-        task_id=(
-            args.task_id
-            if args.task_id is not None
-            else base.task_id
+    llm = LLMRunConfig(
+        client=(
+            args.llm_client
+            if args.llm_client is not None
+            else (
+                base.llm.client
+                if base is not None
+                else "ollama_native"
+            )
         ),
-        task_variables=task_variables,
+        model=(
+            args.llm_model
+            if args.llm_model is not None
+            else (
+                base.llm.model
+                if base is not None
+                else None
+            )
+        ),
+        base_url=(
+            args.llm_base_url
+            if args.llm_base_url is not None
+            else (
+                base.llm.base_url
+                if base is not None
+                else None
+            )
+        ),
+        api_key=(
+            args.llm_api_key
+            if args.llm_api_key is not None
+            else (
+                base.llm.api_key
+                if base is not None
+                else None
+            )
+        ),
+        num_ctx=(
+            args.llm_num_ctx
+            if args.llm_num_ctx is not None
+            else (
+                base.llm.num_ctx
+                if base is not None
+                else None
+            )
+        ),
+    )
+
+    config = WebArenaRunConfig(
+        llm=llm,
         use_planner=use_planner,
         plan_steps=plan_steps,
         max_dfs_decisions=(
@@ -539,12 +756,17 @@ def apply_cli_overrides(
                 else True
             )
         ),
+        reset_docker_container=reset_docker_container,
+        reset_ui_state=reset_ui_state,
     )
 
-    if not config.use_planner and not config.plan_steps:
+    if (
+        not config.use_planner
+        and not config.plan_steps
+    ):
         raise ValueError(
-            "use_planner is false, but no plan_steps "
-            "were provided."
+            "use_planner is false, but "
+            "no plan_steps were provided."
         )
 
     return config
@@ -560,21 +782,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--config",
         type=Path,
-        help="Path to a JSON run configuration.",
+        default=DEFAULT_PIPELINE_CONFIG,
+        help=(
+            "Path to the pipeline configuration JSON. "
+            f"Default: {DEFAULT_PIPELINE_CONFIG}"
+        ),
     )
     parser.add_argument(
         "--task-id",
         type=int,
-        default=None,
-    )
-    parser.add_argument(
-        "--var",
-        action="append",
-        default=None,
-        metavar="NAME=VALUE",
+        required=True,
         help=(
-            "Add or override one task-template variable. "
-            "May be supplied more than once."
+            "WebArena task ID. The task configuration "
+            "is loaded from "
+            "<webarena_root>/config_files/<task_id>.json."
         ),
     )
     parser.add_argument(
@@ -620,25 +841,87 @@ def parse_args() -> argparse.Namespace:
         action=argparse.BooleanOptionalAction,
         default=None,
     )
+    parser.add_argument(
+        "--llm-client",
+        type=str,
+        choices=["ollama_native", "openai_compatible"],
+        default=None,
+    )
+    parser.add_argument(
+        "--llm-model",
+        type=str,
+        default=None,
+    )
+    parser.add_argument(
+        "--llm-base-url",
+        type=str,
+        default=None,
+    )
+    parser.add_argument(
+        "--llm-api-key",
+        type=str,
+        default=None,
+    )
+    parser.add_argument(
+        "--llm-num-ctx",
+        type=int,
+        default=None,
+    )
+    parser.add_argument(
+        "--reset-docker-container",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Reset the Docker container for the WebArena task. "
+            "Use --reset-docker-container or "
+            "--no-reset-docker-container."
+        ),
+    )
+    parser.add_argument(
+        "--reset-ui-state",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Reset the UI state for the WebArena task. "
+            "Use --reset-ui-state or "
+            "--no-reset-ui-state."
+        ),
+    )
     return parser.parse_args()
+
+def run_scripts( config: WebArenaRunConfig) -> None:
+    if config.reset_docker_container:
+        print("Resetting Docker container...")
+        reset_docker_script = Path(__file__).resolve().parents[2] / "scripts" / "reset_docker_container.sh"
+        os.system(f"bash {reset_docker_script}")
+
+    if config.reset_ui_state:
+        print("Resetting UI state...")
+        reset_ui_script = Path(__file__).resolve().parents[2] / "scripts" / "reset_ui_state.sh"
+        os.system(f"bash {reset_ui_script}")
 
 
 def main() -> PipelineRunResult:
     args = parse_args()
 
-    base_config = (
-        load_run_config(args.config)
-        if args.config is not None
-        else None
+    base_config = load_run_config(
+        args.config
     )
-
+    
     config = apply_cli_overrides(
         base=base_config,
         args=args,
     )
+    
+    run_scripts(config)
+    
+    result = run_webarena_task(
+        task_id=args.task_id,
+        config=config,
+    )
 
-    result = run_webarena_task(config)
     print_pipeline_result(result)
+
     return result
 
 

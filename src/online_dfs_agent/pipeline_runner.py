@@ -198,9 +198,6 @@ def run_pipeline(
     episode_trace = EpisodeTrace()
     execution_memory = ExecutionMemory()
 
-    planner = planner or LLMPlanner()
-    completion_detector = completion_detector or LLMCompletionDetector()
-    action_generator = action_generator or LLMActionGenerator()
     install_webarena_local_judges(
         planner.llm_client
     )
@@ -219,6 +216,7 @@ def run_pipeline(
 
     try:
         print("Starting full pipeline run...")
+        print("Task ID: ", config.task_id)
         print("LLM Client Model:", planner.llm_client.model)
         
         start_time = time.time()

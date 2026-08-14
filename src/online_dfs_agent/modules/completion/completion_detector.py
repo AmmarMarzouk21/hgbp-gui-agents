@@ -307,12 +307,28 @@ class LLMCompletionDetector:
     def _clean_string(
         value: object,
     ) -> str | None:
-        if not isinstance(value, str):
+        if value is None:
             return None
 
-        value = re.sub(r"\s+", " ", value).strip()
+        if isinstance(value, str):
+            cleaned = re.sub(
+                r"\s+",
+                " ",
+                value,
+            ).strip()
 
-        return value or None
+            return cleaned or None
+
+        if isinstance(
+            value,
+            (dict, list),
+        ):
+            return json.dumps(
+                value,
+                ensure_ascii=False,
+            )
+
+        return str(value).strip() or None
 
 
 COMPLETION_DETECTOR_PROMPT = """

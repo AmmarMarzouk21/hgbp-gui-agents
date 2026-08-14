@@ -369,17 +369,7 @@ class WebArenaAdapter:
             element_center[1] * viewport["height"],
         )
 
-        platform = page.evaluate(
-            "navigator.platform"
-        )
-
-        select_all_key = (
-            "Meta+A"
-            if "Mac" in platform
-            else "Control+A"
-        )
-
-        page.keyboard.press(select_all_key)
+        page.keyboard.press("Control+A")
         page.keyboard.press("Backspace")
         
     def _clear_shopping_admin_ui_state(self) -> None:

@@ -101,7 +101,7 @@ class OpenAICompatibleLLMClient:
         "MODEL_NAME",
         "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:UD-Q4_K_XL",
     )
-    base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434") + "/v1"
+    base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434") 
     api_key: str = os.getenv("OPENAI_API_KEY", "ollama")
 
     def chat(
@@ -113,7 +113,7 @@ class OpenAICompatibleLLMClient:
         max_tokens: int = 512,
         reasoning_effort: str = "none" #Optional parameter to control reasoning effort, can be "none", "low", "medium", or "high"
     ) -> str:
-        openai.api_base = self.base_url
+        openai.api_base = self.base_url.rstrip("/") + "/v1"
         openai.api_key = self.api_key
 
         response = openai.ChatCompletion.create(

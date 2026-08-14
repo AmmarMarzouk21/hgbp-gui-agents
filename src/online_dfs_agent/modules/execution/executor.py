@@ -1,5 +1,5 @@
 from __future__ import annotations
-
+import difflib
 from dataclasses import dataclass, field
 from enum import Enum
 import time
@@ -355,6 +355,16 @@ class Executor:
                 current_state.state_id
                 != expected_state.state_id
             ):
+                diff = difflib.unified_diff(
+                    expected_state.canonical_text.splitlines(),
+                    current_state.canonical_text.splitlines(),
+                    fromfile="expected",
+                    tofile="replay",
+                    lineterm="",
+                )
+                print("State mismatch during replay:")
+                print("\n".join(diff))
+                
                 raise RuntimeError(
                     "Replay successor-state mismatch at step "
                     f"{replay_index}: action "

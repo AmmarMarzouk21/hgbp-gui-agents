@@ -325,6 +325,12 @@ class StateObserver:
         )
 
         cleaned_rest = rest.strip()
+        
+        cleaned_rest = re.sub(
+            r"'notice-[A-Za-z0-9]+'",
+            "'notice-<dynamic>'",
+            cleaned_rest,
+        )
 
         if self.strip_focus_flags:
             cleaned_rest = re.sub(
