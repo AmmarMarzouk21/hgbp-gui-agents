@@ -4,7 +4,9 @@ import re
 
 from online_dfs_agent.modules.actions.gui_action import GUIAction
 from online_dfs_agent.modules.state.gui_state import GUIElement, GUIState
-
+from online_dfs_agent.modules.actions.element_context import (
+    action_context_keywords,
+)
 
 class ActionRebindingError(RuntimeError):
     pass
@@ -41,22 +43,51 @@ def rebind_action(
     old_role = canonical_element_role(old_element.role)
     old_name = normalize_element_text(old_element.name)
 
-    candidates = [
+    same_role_candidates = [
         new_element
         for new_element in new_state.elements.values()
-        if (
-            canonical_element_role(new_element.role) == old_role
-            and normalize_element_text(new_element.name) == old_name
-        )
+        if canonical_element_role(
+            new_element.role
+        ) == old_role
     ]
 
-    if len(candidates) > 1:
-        candidates = disambiguate_element_candidates(
+    name_candidates = [
+        candidate
+        for candidate in same_role_candidates
+        if normalize_element_text(
+            candidate.name
+        ) == old_name
+    ]
+    
+    if len(name_candidates) == 1:
+        candidates = name_candidates
+    else:
+        # If the name produced duplicates, use those duplicates.
+        #
+        # If the name produced zero candidates, broaden to all elements
+        # with the same role. This is important for dynamic Magento names
+        # such as notice-ABC123.
+        candidates = (
+            name_candidates
+            if name_candidates
+            else same_role_candidates
+        ) 
+        
+        candidates = disambiguate_by_action_context(
             old_element=old_element,
             old_state=old_state,
             candidates=candidates,
             new_state=new_state,
         )
+        
+        if len(candidates) > 1:
+            candidates = disambiguate_element_candidates(
+                old_element=old_element,
+                old_state=old_state,
+                candidates=candidates,
+                new_state=new_state,
+            )
+
 
     if len(candidates) != 1:
         raise ActionRebindingError(
@@ -295,3 +326,115 @@ def canonical_element_role(
         normalized_role,
         normalized_role,
     )  
+    
+
+def disambiguate_by_action_context(
+    *,
+    old_element: GUIElement,
+    old_state: GUIState,
+    candidates: list[GUIElement],
+    new_state: GUIState,
+) -> list[GUIElement]:
+    """
+    Disambiguate elements using the same semantic context shown
+    to the LLM by the action generator.
+    """
+
+    old_context = _normalized_context(
+        old_element,
+        old_state,
+    )
+
+    if not old_context:
+        return candidates
+
+    # First try an exact semantic-context match.
+    exact_matches = [
+        candidate
+        for candidate in candidates
+        if _normalized_context(
+            candidate,
+            new_state,
+        ) == old_context
+    ]
+
+    if len(exact_matches) == 1:
+        print(
+            "ActionRebinder: uniquely rebound using "
+            "exact action context:",
+            old_context,
+        )
+        return exact_matches
+
+    if exact_matches:
+        candidates = exact_matches
+
+    # If tiny replay differences changed one context field,
+    # rank by context overlap.
+    scored: list[
+        tuple[int, GUIElement]
+    ] = []
+
+    old_context_set = set(old_context)
+
+    for candidate in candidates:
+        candidate_context = set(
+            _normalized_context(
+                candidate,
+                new_state,
+            )
+        )
+
+        score = len(
+            old_context_set
+            & candidate_context
+        )
+
+        scored.append(
+            (score, candidate)
+        )
+
+    if not scored:
+        return candidates
+
+    best_score = max(
+        score
+        for score, _candidate in scored
+    )
+
+    # Do not rebind based on only one weak shared word such as
+    # "Add Attribute".
+    if best_score < 2:
+        return candidates
+
+    best_candidates = [
+        candidate
+        for score, candidate in scored
+        if score == best_score
+    ]
+
+    if len(best_candidates) == 1:
+        print(
+            "ActionRebinder: uniquely rebound using "
+            f"context overlap score={best_score}:",
+            old_context,
+        )
+
+        return best_candidates
+
+    return best_candidates
+
+
+def _normalized_context(
+    element: GUIElement,
+    state: GUIState,
+) -> tuple[str, ...]:
+    return tuple(
+        normalize_element_text(keyword)
+        for keyword in action_context_keywords(
+            element,
+            state,
+            max_keywords=4,
+        )
+        if normalize_element_text(keyword)
+    )

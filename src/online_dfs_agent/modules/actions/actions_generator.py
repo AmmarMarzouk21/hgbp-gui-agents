@@ -1,5 +1,4 @@
 from __future__ import annotations
-import html
 import time
 
 import json
@@ -20,6 +19,10 @@ from online_dfs_agent.modules.planning.task_plan import TaskPlan
 from online_dfs_agent.modules.state.gui_state import GUIElement, GUIState
 from online_dfs_agent.utils.constants import TYPING_MAX_LENGTH
 from online_dfs_agent.utils.helper_functions import *
+from online_dfs_agent.modules.actions.element_context import (
+    action_context_keywords,
+    element_text,
+)
 
 
 class ActionGeneratorProtocol(Protocol):
@@ -48,8 +51,6 @@ class LLMActionGenerator:
     """
     Filters possible WebArena actions.
 
-    Output invariant:
-        The returned actions preserve the original order of candidate actions.
     """
 
     llm_client: LLMClientProtocol = field(default_factory=OllamaNativeLLMClient)
@@ -141,11 +142,13 @@ class LLMActionGenerator:
             "Your job is only to remove actions that make no sense. "
             "Keep all candidates that still have a concrete plausible connection "
             "to the task; when genuinely uncertain, keep them. "
-            "Do not rank or reorder candidates. "
-            "Do not select one best action. "
-            "Do not rank actions. "
-            "When unsure, keep the action. "
+            "Use previous observations together with trajectory actions and the current "
+            "observation to infer state changes and task progress; do not reason from "
+            "the current observation in isolation. "
+            "Keep only actions related to the current state and the current step, not full expected trajectory. "
+            "Sort the output candidates according to most promising. "
             "The plan is supporting context only and must not override the task. "
+            "The plan is generated at the beginning, they do not represent current state or progress. "
             "Return JSON only according to the schema in the user prompt."
         )
 
@@ -165,7 +168,7 @@ class LLMActionGenerator:
         Original Task:
         {context.task_instruction}
         
-        Possible planned Subtasks:
+        Initial possible planned Subtasks:
         {context.plan_text()}
 
         Current URL Path:
@@ -179,6 +182,12 @@ class LLMActionGenerator:
 
         Previously exhausted branches:
         {self._format_failed_paths(context.failed_paths)}
+        
+        Previous observations:
+        {context.recent_observation_text(
+            max_observations=self.max_history_observations,
+            max_chars_per_observation=self.max_history_observation_chars,
+        )}
 
         Current observation:
         {current_observation}
@@ -207,32 +216,81 @@ class LLMActionGenerator:
             start=1,
         ):
             candidate_id = self._candidate_id(index)
+
             element = self._element_for_action(
                 action,
                 state,
             )
 
-            fields = [
-                candidate_id,
-                action.action_type.name,
-            ]
-
-            if action.element_id is not None:
-                fields.append(
-                    f"element_id={action.element_id}"
-                )
-
-            action_context = self._format_action_context(
-                element,
-                state,
+            action_name = (
+                "TAB_FOCUS"
+                if action.action_type == ActionTypes.PAGE_FOCUS
+                else action.action_type.name
             )
 
-            if action_context:
-                fields.append(action_context)
+            fields = [
+                candidate_id,
+                action_name,
+            ]
+
+            if action.action_type == ActionTypes.PAGE_FOCUS:
+                fields.append(
+                    self._format_tab_focus_context(
+                        action,
+                        state,
+                    )
+                )
+            else:
+                action_context = self._format_action_context(
+                    element,
+                    state,
+                )
+
+                if action_context:
+                    fields.append(action_context)
+
+                if action.element_id is not None:
+                    fields.append(
+                        f"observation_id={action.element_id}"
+                    )
 
             lines.append(" | ".join(fields))
 
         return "\n".join(lines)
+    
+    def _format_tab_focus_context(
+        self,
+        action: GUIAction,
+        state: GUIState,
+    ) -> str:
+        match = re.fullmatch(
+            r"tab_focus\s+\[(\d+)\]",
+            action.to_raw(),
+        )
+
+        if not match:
+            return 'target="browser tab"'
+
+        tab_index = int(match.group(1))
+
+        return f'target="Tab {tab_index}"'
+    
+    def _format_tab_focus_context(
+        self,
+        action: GUIAction,
+        state: GUIState,
+    ) -> str:
+        match = re.fullmatch(
+            r"tab_focus\s+\[(\d+)\]",
+            action.to_raw(),
+        )
+
+        if not match:
+            return 'target="browser tab"'
+
+        tab_index = int(match.group(1))
+
+        return f'target="Tab {tab_index}"'
 
     def _format_failed_paths(
         self,
@@ -297,7 +355,7 @@ class LLMActionGenerator:
         candidates: tuple[GUIAction, ...],
     ) -> list[GUIAction]:
         """
-        Parse the LLM response while preserving candidate order.
+        Parse the LLM response while preserving the order returned by the LLM.
         """
         try:
             data = self._parse_json(response)
@@ -333,7 +391,11 @@ class LLMActionGenerator:
             )
         }
 
-        keep_ids: set[str] = set()
+        # Preserve the order returned by the LLM.
+        ordered_keep_ids: list[str] = []
+
+        # Used only for fast membership checks and duplicate removal.
+        seen_keep_ids: set[str] = set()
 
         for item in raw_keep_ids:
             if not isinstance(item, str):
@@ -348,7 +410,13 @@ class LLMActionGenerator:
                 )
                 continue
 
-            keep_ids.add(candidate_id)
+            # Ignore duplicate candidate IDs while keeping
+            # the position of their first occurrence.
+            if candidate_id in seen_keep_ids:
+                continue
+
+            seen_keep_ids.add(candidate_id)
+            ordered_keep_ids.append(candidate_id)
 
         type_actions: dict[str, GUIAction] = {}
 
@@ -373,7 +441,9 @@ class LLMActionGenerator:
                 raw_candidate_id.strip().upper()
             )
 
-            if candidate_id not in keep_ids:
+            # TYPE value is relevant only if the LLM
+            # actually selected this candidate.
+            if candidate_id not in seen_keep_ids:
                 continue
 
             candidate = candidate_by_id.get(
@@ -451,14 +521,13 @@ class LLMActionGenerator:
 
         kept_actions: list[GUIAction] = []
 
-        for index, candidate in enumerate(
-            candidates,
-            start=1,
-        ):
-            candidate_id = self._candidate_id(index)
-
-            if candidate_id not in keep_ids:
-                continue
+        # IMPORTANT:
+        # Iterate through the IDs in the order returned by the LLM,
+        # NOT through the original website/candidate ordering.
+        for candidate_id in ordered_keep_ids:
+            candidate = candidate_by_id[
+                candidate_id
+            ]
 
             if candidate.action_type == ActionTypes.TYPE:
                 rewritten_action = type_actions.get(
@@ -467,7 +536,8 @@ class LLMActionGenerator:
 
                 if rewritten_action is None:
                     print(
-                        "Selected TYPE candidate has no valid text value:",
+                        "Selected TYPE candidate has "
+                        "no valid text value:",
                         candidate_id,
                     )
                     continue
@@ -578,9 +648,9 @@ class LLMActionGenerator:
         state: GUIState,
     ) -> str:
         if element is None:
-            return "target=\"browser-level action\""
+            return 'target="browser-level action"'
 
-        target = self._element_text(
+        target = element_text(
             element,
             state,
         )
@@ -588,33 +658,11 @@ class LLMActionGenerator:
         if not target:
             target = element.role.lower()
 
-        keywords = self._context_keywords(
+        context_keywords = action_context_keywords(
             element,
             state,
+            max_keywords=4,
         )
-
-        target_key = target.casefold()
-
-        context_keywords = [
-            keyword
-            for keyword in keywords
-            if keyword.casefold() != target_key
-        ]
-
-        # The page title is already supplied separately in the prompt.
-        page_title = self._clean_context_keyword(
-            state.title or ""
-        )
-
-        if page_title:
-            page_title_key = page_title.casefold()
-
-            context_keywords = [
-                keyword
-                for keyword in context_keywords
-                if keyword.casefold()
-                != page_title_key
-            ]
 
         parts = [
             "target="
@@ -628,553 +676,13 @@ class LLMActionGenerator:
             parts.append(
                 "context="
                 + json.dumps(
-                    context_keywords[:4],
+                    context_keywords,
                     ensure_ascii=False,
                 )
             )
 
         return " | ".join(parts)
 
-    def _context_keywords(
-        self,
-        element: GUIElement,
-        state: GUIState,
-        max_keywords: int = 8,
-    ) -> list[str]:
-        """
-        Build a compact, task-independent description of an action target.
-
-        Keywords may come from:
-        - surrounding named sections and menus
-        - labels immediately preceding structural containers
-        - the same structured row/group when available
-        - the target element itself
-
-        The executable action is never modified.
-        """
-        target_label = self._element_text(
-            element,
-            state,
-        )
-
-        surrounding = self._surrounding_context_keywords(
-            element,
-            state,
-        )
-        structured = self._structured_context_keywords(
-            element,
-            state,
-        )
-
-        # Keep the surrounding context compact. When it is deep, preserve
-        # one broad label and the two nearest labels.
-        if len(surrounding) > 3:
-            surrounding = [
-                surrounding[0],
-                *surrounding[-2:],
-            ]
-
-        # Reserve space for the target itself.
-        keyword_limit_before_target = (
-            max_keywords - 1
-            if target_label
-            else max_keywords
-        )
-
-        keywords = self._deduplicate_keywords(
-            surrounding + structured
-        )[:keyword_limit_before_target]
-
-        if target_label:
-            target_key = target_label.casefold()
-
-            if all(
-                keyword.casefold() != target_key
-                for keyword in keywords
-            ):
-                keywords.append(target_label)
-
-        if not keywords:
-            # A role is useful only as a final fallback for unlabeled
-            # controls such as icon-only buttons or empty checkboxes.
-            keywords.append(element.role.lower())
-
-        return keywords[:max_keywords]
-
-    def _surrounding_context_keywords(
-        self,
-        element: GUIElement,
-        state: GUIState,
-    ) -> list[str]:
-        """
-        Collect broad-to-local context from the accessibility hierarchy.
-
-        A preceding sibling label is especially important for structures like:
-
-            StaticText 'Reviews'
-            menu
-                link 'By Customers'
-                link 'By Products'
-
-        where 'Reviews' is not an ancestor of the target link.
-        """
-        ancestors: list[GUIElement] = []
-        current = self._parent(element, state)
-
-        while current is not None:
-            ancestors.append(current)
-            current = self._parent(current, state)
-
-        ancestors.reverse()
-
-        keywords: list[str] = []
-
-        for ancestor in ancestors:
-            preceding_label = self._preceding_context_label(
-                ancestor,
-                state,
-            )
-
-            if preceding_label:
-                keywords.append(preceding_label)
-
-            ancestor_label = self._own_context_text(ancestor)
-
-            if (
-                ancestor_label
-                and ancestor.role.lower()
-                in {
-                    "heading",
-                    "region",
-                    "navigation",
-                    "tab",
-                    "tabpanel",
-                    "dialog",
-                    "form",
-                    "group",
-                    "fieldset",
-                    "menuitem",
-                    "treeitem",
-                }
-            ):
-                keywords.append(ancestor_label)
-
-        # Inputs sometimes have a separate label immediately before them.
-        if (
-            not self._own_context_text(element)
-            and element.role.lower()
-            in {
-                "textbox",
-                "searchbox",
-                "combobox",
-                "spinbutton",
-                "checkbox",
-                "radio",
-                "switch",
-                "slider",
-            }
-        ):
-            direct_label = self._preceding_context_label(
-                element,
-                state,
-            )
-
-            if direct_label:
-                keywords.append(direct_label)
-
-        return self._deduplicate_keywords(keywords)
-
-    def _structured_context_keywords(
-        self,
-        element: GUIElement,
-        state: GUIState,
-        max_items: int = 4,
-    ) -> list[str]:
-        """
-        Add compact context from the same structured row when one exists.
-
-        This is schema-independent: headers and values are read directly from
-        the accessibility tree. The output remains a flat keyword list.
-        """
-        row_roles = {"row", "tablerow"}
-        cell_roles = {
-            "gridcell",
-            "cell",
-            "tablecell",
-            "rowheader",
-            "columnheader",
-        }
-        table_roles = {"table", "grid", "treegrid"}
-
-        row = self._nearest_ancestor(
-            element,
-            state,
-            row_roles,
-        )
-
-        if row is None:
-            return []
-
-        target_cell = self._nearest_ancestor(
-            element,
-            state,
-            cell_roles,
-        )
-        table = self._nearest_ancestor(
-            row,
-            state,
-            table_roles,
-        )
-
-        row_cells = self._descendants_with_roles(
-            row,
-            state,
-            cell_roles,
-            max_items=20,
-        )
-
-        if not row_cells:
-            return []
-
-        headers: list[str] = []
-
-        if table is not None:
-            table_rows = self._descendants_with_roles(
-                table,
-                state,
-                row_roles,
-                max_items=50,
-            )
-
-            for possible_header_row in table_rows:
-                header_cells = self._descendants_with_roles(
-                    possible_header_row,
-                    state,
-                    {"columnheader"},
-                    max_items=20,
-                )
-
-                if header_cells:
-                    headers = [
-                        self._element_text(cell, state)
-                        for cell in header_cells
-                    ]
-                    break
-
-        keywords: list[str] = []
-
-        # Include the target column first when it can be identified.
-        if target_cell is not None:
-            for index, cell in enumerate(row_cells):
-                if cell.element_id != target_cell.element_id:
-                    continue
-
-                if index < len(headers) and headers[index]:
-                    keywords.append(headers[index])
-
-                break
-
-        # Then include short header/value pairs from the same row.
-        for index, cell in enumerate(row_cells):
-            value = self._element_text(cell, state)
-
-            if not value:
-                continue
-
-            header = (
-                headers[index]
-                if index < len(headers)
-                else ""
-            )
-
-            keyword = (
-                f"{header}: {value}"
-                if header and header.casefold() != value.casefold()
-                else value
-            )
-
-            cleaned = self._clean_context_keyword(keyword)
-
-            if cleaned:
-                keywords.append(cleaned)
-
-            if len(
-                self._deduplicate_keywords(keywords)
-            ) >= max_items:
-                break
-
-        return self._deduplicate_keywords(
-            keywords
-        )[:max_items]
-
-    def _preceding_context_label(
-        self,
-        element: GUIElement,
-        state: GUIState,
-    ) -> str | None:
-        parent = self._parent(element, state)
-
-        if parent is None:
-            return None
-
-        siblings = list(parent.children_ids)
-
-        try:
-            index = siblings.index(element.element_id)
-        except ValueError:
-            return None
-
-        label_roles = {
-            "statictext",
-            "heading",
-            "label",
-            "legend",
-            "tab",
-            "button",
-            "link",
-            "menuitem",
-            "rowheader",
-            "columnheader",
-        }
-
-        # Check only a few nearby siblings to avoid pulling unrelated text
-        # from distant parts of the page.
-        for sibling_id in reversed(
-            siblings[max(0, index - 3):index]
-        ):
-            sibling = state.elements.get(sibling_id)
-
-            if sibling is None:
-                continue
-
-            if sibling.role.lower() not in label_roles:
-                continue
-
-            label = self._element_text(
-                sibling,
-                state,
-            )
-
-            if label:
-                return label
-
-        return None
-
-    def _element_text(
-        self,
-        element: GUIElement,
-        state: GUIState,
-    ) -> str:
-        """
-        Return one concise accessible label.
-
-        Prefer the element's own accessible name. For an unnamed interactive
-        control, use the first meaningful descendant label instead of joining
-        all descendant text.
-        """
-        own_text = self._own_context_text(element)
-
-        if own_text:
-            return own_text
-
-        for descendant in self._descendants(
-            element,
-            state,
-            max_items=12,
-        ):
-            descendant_text = self._own_context_text(
-                descendant
-            )
-
-            if descendant_text:
-                return descendant_text
-
-        return ""
-
-    def _own_context_text(
-        self,
-        element: GUIElement,
-    ) -> str:
-        return self._clean_context_keyword(
-            element.name
-        ) or ""
-
-    def _clean_context_keyword(
-        self,
-        value: str,
-        max_chars: int = 120,
-    ) -> str | None:
-        if not isinstance(value, str):
-            return None
-
-        value = html.unescape(value)
-        value = value.replace("\xa0", " ")
-
-        # Remove literal escaped private-use characters, e.g. "\\ue60c".
-        value = re.sub(
-            r"\\u(?:e[0-9a-f]{3}|f[0-8][0-9a-f]{2})",
-            " ",
-            value,
-            flags=re.IGNORECASE,
-        )
-
-        # Remove actual Unicode private-use characters, e.g. "\ue60c".
-        value = re.sub(
-            r"[\ue000-\uf8ff]",
-            " ",
-            value,
-        )
-
-        # Remove invisible Unicode formatting characters.
-        value = re.sub(
-            r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f]",
-            " ",
-            value,
-        )
-
-        # Remove ASCII control characters.
-        value = re.sub(
-            r"[\x00-\x1f\x7f]",
-            " ",
-            value,
-        )
-
-        value = re.sub(r"\s+", " ", value).strip()
-
-        if not value:
-            return None
-
-        # Remove unlabeled generic remnants such as ": Any".
-        if re.fullmatch(
-            r"[:;|,.\-–—]\s*(?:any|undefined|none|null|n/?a)",
-            value,
-            flags=re.IGNORECASE,
-        ):
-            return None
-
-        # Remove values consisting only of repeated "undefined".
-        words = value.casefold().split()
-
-        if words and all(word == "undefined" for word in words):
-            return None
-
-        # Remove punctuation left behind after deleting icons.
-        value = value.strip(" '\"\t:;|,.-–—")
-
-        if not value:
-            return None
-
-        if value.lower().startswith(
-            ("http://", "https://")
-        ):
-            return None
-
-        normalized = value.casefold()
-
-        noise_fragments = (
-            "loading...",
-            "the information in this tab has been changed",
-            "this tab contains invalid data",
-            "please resolve this before saving",
-        )
-
-        if any(
-            fragment in normalized
-            for fragment in noise_fragments
-        ):
-            return None
-
-        # Avoid aggregate accessibility names containing entire sections.
-        if len(value) > max_chars:
-            return None
-
-        # Reject strings containing only punctuation or symbols.
-        if not re.search(r"[A-Za-z0-9]", value):
-            return None
-
-        return value
-
-    @staticmethod
-    def _deduplicate_keywords(
-        keywords: list[str],
-    ) -> list[str]:
-        result: list[str] = []
-        seen: set[str] = set()
-
-        for keyword in keywords:
-            key = keyword.casefold()
-
-            if key in seen:
-                continue
-
-            seen.add(key)
-            result.append(keyword)
-
-        return result
-
-    def _nearest_ancestor(
-        self,
-        element: GUIElement,
-        state: GUIState,
-        roles: set[str],
-    ) -> GUIElement | None:
-        current: GUIElement | None = element
-
-        while current is not None:
-            if current.role.lower() in roles:
-                return current
-
-            current = self._parent(current, state)
-
-        return None
-
-    def _parent(
-        self,
-        element: GUIElement,
-        state: GUIState,
-    ) -> GUIElement | None:
-        if element.parent_id is None:
-            return None
-
-        return state.elements.get(element.parent_id)
-
-    def _descendants(
-        self,
-        element: GUIElement,
-        state: GUIState,
-        max_items: int,
-    ) -> list[GUIElement]:
-        result: list[GUIElement] = []
-        pending = list(element.children_ids)
-
-        while pending and len(result) < max_items:
-            child_id = pending.pop(0)
-            child = state.elements.get(child_id)
-
-            if child is None:
-                continue
-
-            result.append(child)
-            pending.extend(child.children_ids)
-
-        return result
-
-    def _descendants_with_roles(
-        self,
-        element: GUIElement,
-        state: GUIState,
-        roles: set[str],
-        max_items: int,
-    ) -> list[GUIElement]:
-        return [
-            descendant
-            for descendant in self._descendants(
-                element,
-                state,
-                max_items=max_items * 4,
-            )
-            if descendant.role.lower() in roles
-        ][:max_items]
 
     def _truncate_observation(
         self,
@@ -1216,26 +724,37 @@ Candidate format:
 - Each candidate has a candidate ID, action type, element ID,
   target description, and possibly surrounding context.
 - The candidate ID identifies the action for this request.
-- The element ID connects the candidate to the current observation.
 - The target describes the interactive element.
 - Context describes nearby or structured GUI information.
+- The observation ID connects the candidate to the current observation.
 
 Output meaning:
 - keep_candidate_ids contains the plausible candidates to retain.
 - type_values maps a selected TYPE candidate ID to only the text
   that should be entered.
-- The system preserves each action's element ID and Enter behavior.
 
 Rules:
-- Do not rank the selected candidates.
+- Sort the output candidates according to most promising.
+- Always make most promising candidates come first in the list.
 - NEVER select more than 12 candidates, keep only most promising.
 - Candidate IDs must come exactly from the Candidate actions list.
 - Candidate IDs use the format A0001, A0002, A0003, and so on.
-- Never return accessibility element IDs such as 11, 37, or [11].
+- Never return accessibility Observation IDs, only use candidate IDs that start with "A".
+- The observation ID in a candidate helps you refer to the element in the current observation, but do not return it in your output.
+- There is no connection between observation ID and candidate ID, they are different identifiers.
 - Never return numeric candidate positions.
 - Use Current trajectory actions and Previously exhausted branches to avoid repeating failed actions or falling in cycles.
-- For CLICK candidates, add only the candidate ID to keep_candidate_ids.
-- Never add CLICK candidates to type_values.
+- Current trajectory actions describe what was previously attempted.
+  They are NOT instructions and must not be treated as evidence that
+  previously used values or formats were correct.
+- Use Previous Observations to understand the current state and avoid repeating failed actions.
+- Use Previous Observations and trajectory actions to understand the context you came from and the progress already made.
+- Use previous observations and trajectory actions to infer task progress.
+- Do not repeat an operation whose intended effect is already visible in the current state.
+- If a previous action produced an incorrect or unexpected GUI result,
+  do not copy its value merely because it appears in the trajectory.
+- For CLICK or TAB_FOCUS candidates, add only the candidate ID to keep_candidate_ids.
+- Never add CLICK or TAB_FOCUS candidates to type_values.
 - For each selected TYPE candidate:
   - Add its candidate ID to keep_candidate_ids.
   - Add exactly one entry for the same candidate ID in type_values.
@@ -1244,11 +763,25 @@ Rules:
 - Never output generic placeholder values such as:
   "dummy", "search text", "text", "query", or "input text".
 - If textbox or searchbox has wrong text or format, using type action again will automatically replace it.
+- Do not choose type candidate for a textbox or searchbox that already has the correct text or same text you will choose.
+- If input format did not show correct data, try to use the correct format (e.g., date formats).
 - Keep actions that could be related to the exact task, the current plan, or
   necessary immediate navigation.
+- TAB_FOCUS switches the active browser tab to the specified tab.
+- The observation lists all open tabs and marks the active tab with
+  "(current)".
+- If a task-relevant action opens a new tab, prioritize focusing the newly opened tab so its contents can be inspected.
+- Do not repeat the action that opened a tab merely because the newly
+  opened tab is not focused.
+- Candidate actions may intentionally omit an action that was just
+  executed, in order to prevent immediate repetition.
+- Initial possible planned subtasks are only generated at the beginning and do not represent current state or progress.
+- Keep only actions related to the current state and the current possible step, not full expected trajectory.
 - Remove clearly irrelevant actions.
 - Remove obvious no-op actions.
 - Return an empty list only when no candidate can plausibly make progress.
+- If current trajectory actions is empty it means we are in the first action, never return an empty list in this case.
+- Keep many candidates if it is the first action, even if not highly promising, to give the agent more options to explore.
 - Do not copy the example values from the schema.
 - No markdown.
 - No explanation outside JSON.

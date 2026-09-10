@@ -60,6 +60,35 @@ class PipelineRunResult:
     # None means the run stopped without being evaluated,
     validator_score: float | None = None
 
+
+def previous_observation_history(
+    *,
+    execution_memory: ExecutionMemory,
+    current_state: GUIState,
+) -> tuple[str, ...]:
+    """
+    Return observation history excluding the current observation.
+
+    ExecutionMemory contains the current state as its latest state, but
+    LLM contexts already receive the current observation separately.
+    """
+    observations = execution_memory.observation_history()
+
+    if not observations:
+        return ()
+
+    current_observation = (
+        current_state.observation_text.strip()
+    )
+
+    if (
+        observations[-1].strip()
+        == current_observation
+    ):
+        return observations[:-1]
+
+    return observations
+
 def build_completion_context(
     *,
     task_instruction: str,
@@ -71,8 +100,11 @@ def build_completion_context(
     return CompletionContext(
         task_instruction=task_instruction,
         current_state=state,
-        action_history=execution_memory.action_history(),
-        observation_history=execution_memory.observation_history(),
+        action_history=execution_memory.semantic_action_history(),
+        observation_history=previous_observation_history(
+            execution_memory=execution_memory,
+            current_state=state,
+        ),
         last_completion_result=last_completion_result,
         plan=plan,
     )
@@ -90,7 +122,10 @@ def build_action_generation_context(
         task_instruction=task_instruction,
         current_state=state,
         action_history=execution_memory.semantic_action_history(),
-        observation_history=execution_memory.observation_history(),
+        observation_history=previous_observation_history(
+            execution_memory=execution_memory,
+            current_state=state,
+        ),
         plan=plan,
         failed_paths=tuple(controller.failure_memory.failed_paths),
     )

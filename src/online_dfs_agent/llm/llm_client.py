@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from typing import Protocol
+from urllib import response
 import requests
 
 import openai
@@ -74,6 +75,9 @@ class OllamaNativeLLMClient:
         }
 
         response = requests.post(url, json=payload, timeout=self.timeout)
+        if not response.ok:
+            print("Ollama status:", response.status_code)
+            print("Ollama error:", response.text)
         response.raise_for_status()
 
         data = response.json()

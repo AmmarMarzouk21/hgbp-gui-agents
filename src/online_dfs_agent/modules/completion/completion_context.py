@@ -3,7 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from online_dfs_agent.modules.actions.gui_action import GUIAction
+from online_dfs_agent.modules.actions.action_generator_context import (
+    ActionHistoryRecord,
+)
 from online_dfs_agent.modules.planning.task_plan import TaskPlan
 from online_dfs_agent.modules.state.gui_state import GUIState
 
@@ -17,22 +19,28 @@ class CompletionContext:
     task_instruction: str
     current_state: GUIState
 
-    action_history: tuple[GUIAction, ...]
+    action_history: tuple[ActionHistoryRecord, ...]
     observation_history: tuple[str, ...]
     
     last_completion_result: CompletionResult | None = None
 
     plan: TaskPlan | None = None
 
-    def recent_action_text(self, max_actions: int = 10) -> str:
-        actions = self.action_history[-max_actions:]
+    def recent_action_text(
+        self,
+        max_actions: int = 5,
+    ) -> str:
+        records = self.action_history[-max_actions:]
 
-        if not actions:
+        if not records:
             return "No actions executed yet."
 
         return "\n".join(
-            f"{index + 1}. {action.to_raw()}"
-            for index, action in enumerate(actions)
+            f"{index}. {record.as_text()}"
+            for index, record in enumerate(
+                records,
+                start=1,
+            )
         )
 
     def recent_observation_text(

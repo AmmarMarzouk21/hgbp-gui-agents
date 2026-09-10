@@ -86,7 +86,8 @@ class LLMCompletionDetector:
     reasoning_effort: str = "medium"
 
     max_current_observation_chars: int = 35000
-    max_previous_observation_chars: int = 8000
+    max_previous_observation_chars: int = 12000
+    max_history_actions: int = 10
 
     def detect(
         self,
@@ -107,9 +108,8 @@ class LLMCompletionDetector:
     def _system_prompt(self) -> str:
         return (
             "You are the independent completion judge of a GUI agent. "
-            "Judge only whether the exact original user task has been "
-            "satisfied by directly observed GUI evidence. "
-            "Do not use or infer requirements from a planner. "
+            "Judge whether the exact original user task has been "
+            "satisfied by directly observed GUI evidence and recent trajectory actions. "
             "Do not declare success merely because a related page, entity, "
             "table, or partial result is visible. "
             "A task is complete only when no further GUI interaction is "
@@ -137,12 +137,20 @@ class LLMCompletionDetector:
             f"""
             Original Main task:
             {context.task_instruction}
+            
+            Initial possible planned Subtasks:
+            {context.plan_text()}
 
             Current URL Path:
             {format_current_url(context.current_state.url)}
 
             Current page title:
             {context.current_state.title}
+            
+            Recent trajectory actions:
+             {context.recent_action_text(
+                max_actions=self.max_history_actions
+            )}
 
             Previous distinct observation:
             {previous_observation}
@@ -342,12 +350,18 @@ Definitions:
 - completion_confidence=0.0 means the task is certainly not complete.
 
 Rules:
-- Use only facts or outcomes directly visible in the current observation or
-  the supplied previous distinct observation.
 - The current observation is the primary evidence.
-- Do not use action history, attempted actions, or an assumed plan as proof.
-- A clicked control is not evidence of success unless the resulting GUI state
-  visibly confirms the expected result.
+- Use the previous distinct observation and recent trajectory actions as
+  supporting context for interpreting the current GUI state.
+- Recent trajectory actions describe actions that were actually executed on
+  the current DFS path. Use them to understand what interaction produced the
+  current observation.
+- An executed action is NOT by itself proof that its intended effect
+  succeeded. The resulting GUI state must still provide sufficient evidence.
+- GUI evidence alone might not be sufficient, trajectory actions should also confirm
+  whether the intended effect of an action was actually applied.
+- Do not use the action history to invent outcomes that are absent from the
+  observations.
 - A related page, general product list, dashboard, search result, or entity
   mention is not sufficient unless it provides the exact requested evidence
   or visibly confirms the requested outcome.
@@ -355,11 +369,17 @@ Rules:
   item does not exist.
 - For an information, summary, comparison, counting, or analysis task:
   return complete when the observed information is sufficient to construct
-  the requested answer. Perform the reasoning in final_answer.
+  the requested answer, and there is enough evidence to confirm this is the exact requested information. Perform the reasoning in final_answer.
 - For a navigation task:
-  return complete only when the requested destination is visibly reached.
+  return complete only when the requested destination is visibly reached and confirmed by trajectory actions.
 - For an action, creation, or modification task:
-  return complete only when the resulting GUI visibly confirms success.
+  return complete only when the resulting visible GUI and trajectory actions confirm the intended outcome is actually achieved,
+  and no further GUI interaction is required to fulfill the request outcomes such as confirmation, saving, or submission.
+- Use the possible planned subtasks as supporting context for identifying task progress and
+  potentially required remaining steps.
+- Do not declare completion while a necessary planned requirement remains
+  unfulfilled, unless the current GUI provides clear evidence that the
+  requirement is unnecessary or already satisfied.
 - When evidence is incomplete, ambiguous, merely related, or unsupported,
   return is_complete=false.
 - When is_complete=false, final_answer must be null.

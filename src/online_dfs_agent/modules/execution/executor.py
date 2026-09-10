@@ -91,6 +91,7 @@ class Executor:
 
     reset_trace_on_backtrack: bool = True
     stop_replay_if_env_done: bool = True
+    state_difference_tolerance: float = 0.05
 
     def reset_to_initial_state(self) -> ExecutionResult:
         """
@@ -155,11 +156,17 @@ class Executor:
             state=decision.state,
         )
 
+        start = time.time()
         step_result = self._execute_agent_action(
             action=agent_action,
             state=decision.state,
         )
 
+        print(
+            "Executor: browser/env time:",
+            time.time() - start,
+        )
+        
         # Store the stable agent action, not the temporary browser action.
         path_actions = (
             decision.state.path_actions
@@ -171,13 +178,17 @@ class Executor:
             + (decision.state,)
         )
 
+        start = time.time()
         new_state = self.state_observer.to_state(
             observation=step_result.observation,
             info=step_result.info,
             path_actions=path_actions,
             path_source_states=path_source_states,
         )
-
+        print(
+            "Executor: state observer time:",
+            time.time() - start,
+        )
         self._record_episode_step(
             action=agent_action,
             step_result=step_result,
@@ -351,10 +362,22 @@ class Executor:
             else:
                 expected_state = target_state
 
-            if (
-                current_state.state_id
-                != expected_state.state_id
-            ):
+            if current_state.state_id != expected_state.state_id:
+                difference = self._state_difference_ratio(
+                    expected_state,
+                    current_state,
+                )
+
+                print(
+                    "Executor: Replay state difference:",
+                    f"{difference * 100:.2f}%",
+                )
+
+                same_url = (
+                    current_state.url
+                    == expected_state.url
+                )
+                
                 diff = difflib.unified_diff(
                     expected_state.canonical_text.splitlines(),
                     current_state.canonical_text.splitlines(),
@@ -362,17 +385,32 @@ class Executor:
                     tofile="replay",
                     lineterm="",
                 )
+
                 print("State mismatch during replay:")
                 print("\n".join(diff))
-                
-                raise RuntimeError(
-                    "Replay successor-state mismatch at step "
-                    f"{replay_index}: action "
-                    f"{stored_action.to_raw()!r} expected "
-                    f"state {expected_state.state_id}, "
-                    f"but produced "
-                    f"{current_state.state_id}."
-                )
+
+                if same_url and difference <= self.state_difference_tolerance:
+                    print(
+                        "Executor: Accepting replay state "
+                        "as approximately equivalent."
+                    )
+
+                    current_state.state_id = (
+                        expected_state.state_id
+                    )
+
+                else:
+
+                    raise RuntimeError(
+                        "Replay successor-state mismatch at step "
+                        f"{replay_index}: action "
+                        f"{stored_action.to_raw()!r} expected "
+                        f"state {expected_state.state_id}, "
+                        f"but produced "
+                        f"{current_state.state_id}. "
+                        f"Difference="
+                        f"{difference * 100:.2f}%."
+                    )
 
             self._record_episode_step(
                 action=stored_action,
@@ -415,6 +453,27 @@ class Executor:
             terminated=self.adapter.terminated,
             truncated=self.adapter.truncated,
         )
+        
+    @staticmethod
+    def _state_difference_ratio(
+        expected_state: GUIState,
+        replay_state: GUIState,
+    ) -> float:
+        expected_lines = (
+            expected_state.canonical_text.splitlines()
+        )
+        replay_lines = (
+            replay_state.canonical_text.splitlines()
+        )
+
+        matcher = difflib.SequenceMatcher(
+            None,
+            expected_lines,
+            replay_lines,
+            autojunk=False,
+        )
+
+        return 1.0 - matcher.ratio()
 
     def _no_op(
         self,
@@ -476,10 +535,6 @@ class Executor:
                 "textbox",
                 "searchbox",
             }
-            and self._text_field_has_value(
-                element=element,
-                state=state,
-            )
         ):
             if browser_action.element_id is None:
                 raise RuntimeError(

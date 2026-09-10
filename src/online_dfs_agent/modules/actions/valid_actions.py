@@ -18,13 +18,21 @@ from online_dfs_agent.utils.constants import (
     TYPING_MAX_LENGTH,
 )
 
+EXCLUDED_LINK_NAMES = {
+    "privacy policy",
+    "report an issue",
+    "find partners & extensions",
+    "go to advanced reporting",
+    "Advanced Reporting",
+    "what is this?",
+}
 
 CLICKABLE_ROLES = frozenset(
     {
         "button",
         "link",
-        # "checkbox",
-        # "radio",
+        "checkbox",
+        "radio",
         # "combobox",
         # "menuitem",
         "menuitemcheckbox",
@@ -32,7 +40,7 @@ CLICKABLE_ROLES = frozenset(
         "option",
         "tab",
         "treeitem",
-        # "switch",
+        "switch",
         # "slider",
         # "spinbutton",
         "generic",
@@ -111,7 +119,7 @@ class ValidActions:
 
     include_new_tab: bool = False
     include_close_tab: bool = False
-    include_tab_focus: bool = False
+    include_tab_focus: bool = True
 
     include_go_back: bool = False
     include_go_forward: bool = False
@@ -207,6 +215,9 @@ class ValidActions:
                     and not self._repeats_last_click(
                         element=click_target,
                         last_action_record=last_action_record,
+                    )
+                    and not self._is_excluded_link(
+                        click_target
                     )
                 ):
                     raw_actions.append(
@@ -683,22 +694,30 @@ class ValidActions:
         self,
         state: GUIState,
     ) -> list[int]:
-        tab_indices: list[int] = []
-
-        for match in re.finditer(
-            r"Tab\s+(\d+)",
-            state.observation_text,
-        ):
-            tab_indices.append(
-                int(match.group(1))
+        tab_indices = [
+            int(match.group(1))
+            for match in re.finditer(
+                r"Tab\s+(\d+)",
+                state.observation_text,
             )
+        ]
 
-        if not tab_indices:
-            tab_indices.append(0)
+        current_match = re.search(
+            r"Tab\s+(\d+)\s+\(current\)",
+            state.observation_text,
+        )
 
-        return sorted(
-            set(tab_indices)
-        )[:MAX_PAGE_NUMBER]
+        current_index = (
+            int(current_match.group(1))
+            if current_match
+            else None
+        )
+
+        return [
+            tab_index
+            for tab_index in sorted(set(tab_indices))
+            if tab_index != current_index
+        ][:MAX_PAGE_NUMBER]
 
     def _to_gui_actions(
         self,
@@ -727,3 +746,24 @@ class ValidActions:
             seen_raw_actions.add(raw_action)
 
         return actions
+    
+    @staticmethod
+    def _is_excluded_link(
+        element: GUIElement,
+    ) -> bool:
+        if element.role.lower() != "link":
+            return False
+
+        name = re.sub(
+            r"[\ue000-\uf8ff]",
+            " ",
+            element.name or "",
+        )
+
+        name = re.sub(
+            r"\s+",
+            " ",
+            name,
+        ).strip().casefold()
+
+        return name in EXCLUDED_LINK_NAMES
