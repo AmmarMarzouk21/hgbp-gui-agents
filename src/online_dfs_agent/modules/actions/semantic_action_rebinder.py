@@ -7,9 +7,9 @@ from online_dfs_agent.modules.state.gui_state import GUIElement, GUIState
 from online_dfs_agent.modules.actions.element_context import (
     action_context_keywords,
 )
-
-class ActionRebindingError(RuntimeError):
-    pass
+from online_dfs_agent.modules.actions.actions_errors import (
+    ActionRebindingError,
+)
 
 
 def rebind_action(

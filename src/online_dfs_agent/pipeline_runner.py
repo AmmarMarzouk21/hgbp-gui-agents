@@ -7,12 +7,12 @@ from browser_env import ScriptBrowserEnv
 import time
 
 from online_dfs_agent.env.webarena_adapter import WebArenaAdapter
+from online_dfs_agent.evaluation.webarena.evaluator import evaluate_webarena_run
 from online_dfs_agent.modules.actions.action_generator_context import (
     ActionGenerationContext,
 )
 from online_dfs_agent.modules.actions.actions_generator import (
     ActionGeneratorProtocol,
-    LLMActionGenerator,
 )
 from online_dfs_agent.modules.completion.completion_context import (
     CompletionContext,
@@ -20,7 +20,6 @@ from online_dfs_agent.modules.completion.completion_context import (
 from online_dfs_agent.modules.completion.completion_detector import (
     CompletionDetectorProtocol,
     CompletionResult,
-    LLMCompletionDetector,
 )
 from online_dfs_agent.modules.controller.dfs_controller import OnlineDFSController
 from online_dfs_agent.modules.execution.executor import (
@@ -28,15 +27,22 @@ from online_dfs_agent.modules.execution.executor import (
     ExecutionResult,
     Executor,
 )
+from online_dfs_agent.modules.execution.execution_errors import (
+    ReplayError,
+)
+from online_dfs_agent.evaluation.metrics.run_metrics import (
+    RunMetrics,
+    record_execution_metrics,
+    finalize_agent_metrics
+)
 from online_dfs_agent.modules.memory.episode_trace import EpisodeTrace
 from online_dfs_agent.modules.memory.execution_memory import ExecutionMemory
-from online_dfs_agent.modules.planning import planner
 from online_dfs_agent.modules.planning.planner import LLMPlanner
 from online_dfs_agent.modules.planning.task_plan import TaskPlan
 from online_dfs_agent.modules.state.gui_state import GUIState
 from online_dfs_agent.modules.state.state_observer import StateObserver
 
-from online_dfs_agent.evaluation.local_fuzzy_judge import install_webarena_local_judges
+from online_dfs_agent.evaluation.webarena.local_fuzzy_judge import install_webarena_local_judges
 
 
 @dataclass(frozen=True)
@@ -57,7 +63,7 @@ class PipelineRunResult:
     decisions: int
     final_state_id: str
     final_url: str | None
-    # None means the run stopped without being evaluated,
+    metrics: RunMetrics 
     validator_score: float | None = None
 
 
@@ -88,6 +94,7 @@ def previous_observation_history(
         return observations[:-1]
 
     return observations
+
 
 def build_completion_context(
     *,
@@ -217,10 +224,10 @@ def run_pipeline(
     *,
     env: ScriptBrowserEnv,
     config: PipelineRunConfig,
+    planner: LLMPlanner,
+    completion_detector: CompletionDetectorProtocol,
+    action_generator: ActionGeneratorProtocol,
     plan: TaskPlan | None = None,
-    planner: LLMPlanner | None = None,
-    completion_detector: CompletionDetectorProtocol | None = None,
-    action_generator: ActionGeneratorProtocol | None = None,
 ) -> PipelineRunResult:
     """
     Run one WebArena task using the current online DFS pipeline.
@@ -254,7 +261,7 @@ def run_pipeline(
         print("Task ID: ", config.task_id)
         print("LLM Client Model:", planner.llm_client.model)
         
-        start_time = time.time()
+        metrics = RunMetrics()
 
         reset_result = executor.reset_to_initial_state()
         update_execution_memory(
@@ -262,6 +269,8 @@ def run_pipeline(
             execution_result=reset_result,
         )
         state = reset_result.state
+        
+        agent_start_time = time.time()
 
         if plan is None:
             print("Calling LLM Planner to generate high-level plan...")
@@ -278,7 +287,6 @@ def run_pipeline(
         print(plan.as_text())
 
         for decision_index in range(1, config.max_dfs_decisions + 1):
-            start_time_decision = time.time()
             print("=" * 100)
             print(f"\n--- DFS Decision {decision_index} ---")
             print("=" * 100)
@@ -330,6 +338,13 @@ def run_pipeline(
                         "Controller ended in failure; "
                         "skipping WebArena validator."
                     )
+                    
+                    finalize_agent_metrics(
+                        metrics=metrics,
+                        controller=controller,
+                        agent_start_time=agent_start_time,
+                        agent_end_time=time.time(),
+                    )
 
                     return PipelineRunResult(
                         task_id=config.task_id,
@@ -339,9 +354,18 @@ def run_pipeline(
                         decisions=decision_index,
                         final_state_id=state.state_id,
                         final_url=state.url,
-                        validator_score=0.0,
+                        metrics=metrics,
+                        validator_score=None,
                     )
                 
+                agent_end_time = time.time()
+
+                finalize_agent_metrics(
+                    metrics=metrics,
+                    controller=controller,
+                    agent_start_time=agent_start_time,
+                    agent_end_time=agent_end_time,
+                )
                 
                 print(
                     "Running local WebArena validator..."
@@ -352,24 +376,21 @@ def run_pipeline(
                 final_state_id = state.state_id
                 final_url = state.url
 
-                trajectory = (
-                    episode_trace.to_webarena_trajectory(
-                        final_answer=decision.final_answer,
-                    )
+                evaluation_result = evaluate_webarena_run(
+                    adapter=adapter,
+                    episode_trace=episode_trace,
+                    final_answer=decision.final_answer,
                 )
 
-                try:
-                    validator_score = (
-                        adapter.evaluate_success(
-                            trajectory
-                        )
-                    )
-                except Exception as exc:
+                metrics.evaluation_runtime_seconds = (
+                    evaluation_result.runtime_seconds
+                )
+                
+                if evaluation_result.error is not None:
                     print(
-                        "WebArena validator failed:",
-                        repr(exc),
+                        "WebArena validator error:",
+                        evaluation_result.error,
                     )
-
                     return PipelineRunResult(
                         task_id=config.task_id,
                         success=False,
@@ -377,14 +398,21 @@ def run_pipeline(
                         reason=(
                             f"{decision.reason}; "
                             f"WebArena validator error: "
-                            f"{exc}"
+                            f"{evaluation_result.error}"
                         ),
                         decisions=decision_index,
                         final_state_id=final_state_id,
                         final_url=final_url,
+                        metrics=metrics,
                         validator_score=None,
                     )
-
+                    
+                validator_score = evaluation_result.score
+                if validator_score is None:
+                    raise RuntimeError(
+                        "WebArena validator returned None score "
+                        "without an error message."
+                    )
                 validator_success = (
                     validator_score == 1.0
                 )
@@ -418,12 +446,61 @@ def run_pipeline(
                     decisions=decision_index,
                     final_state_id=final_state_id,
                     final_url=final_url,
+                    metrics=metrics,
                     validator_score=validator_score,
                 )
 
             print("Executing DFS Decision...")
-            execution_result = executor.execute(decision)
-            print("Execution Result Mode:", execution_result.mode)
+
+            try:
+                execution_result = executor.execute(decision)
+
+            except ReplayError as exc:
+                metrics.replay_failures += 1
+
+                if exc.reset_performed:
+                    metrics.recovery_reset_count += 1
+
+                metrics.replay_actions += (
+                    exc.replayed_action_count
+                )
+
+                finalize_agent_metrics(
+                    metrics=metrics,
+                    controller=controller,
+                    agent_start_time=agent_start_time,
+                    agent_end_time=time.time(),
+                )
+
+                print(
+                    "Backtracking replay failed:",
+                    str(exc),
+                )
+
+                return PipelineRunResult(
+                    task_id=config.task_id,
+                    success=False,
+                    final_answer=None,
+                    reason=(
+                        "Backtracking replay failed: "
+                        f"{exc}"
+                    ),
+                    decisions=decision_index,
+                    final_state_id=exc.state.state_id,
+                    final_url=exc.state.url,
+                    metrics=metrics,
+                    validator_score=None,
+                )
+
+            record_execution_metrics(
+                metrics=metrics,
+                execution_result=execution_result,
+            )
+
+            print(
+                "Execution Result Mode:",
+                execution_result.mode,
+            )
 
             update_execution_memory(
                 execution_memory=execution_memory,
@@ -431,12 +508,13 @@ def run_pipeline(
             )
             state = execution_result.state
 
-            end_time_decision = time.time()
-            print(
-                f"Decision {decision_index} time: "
-                f"{end_time_decision - start_time_decision:.2f} seconds."
-            )
             if execution_result.done:
+                finalize_agent_metrics(
+                    metrics=metrics,
+                    controller=controller,
+                    agent_start_time=agent_start_time,
+                    agent_end_time=time.time(),
+                )
                 return PipelineRunResult(
                     task_id=config.task_id,
                     success=False,
@@ -448,10 +526,14 @@ def run_pipeline(
                     decisions=decision_index,
                     final_state_id=state.state_id,
                     final_url=state.url,
+                    metrics=metrics,
                 )
-
-        end_time = time.time()
-        print(f"Total time: {end_time - start_time:.2f} seconds.")
+        finalize_agent_metrics(
+            metrics=metrics,
+            controller=controller,
+            agent_start_time=agent_start_time,
+            agent_end_time=time.time(),
+        )
         return PipelineRunResult(
             task_id=config.task_id,
             success=False,
@@ -463,6 +545,7 @@ def run_pipeline(
             decisions=config.max_dfs_decisions,
             final_state_id=state.state_id,
             final_url=state.url,
+            metrics=metrics,
         )
     finally:
         adapter.close()

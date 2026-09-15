@@ -4,10 +4,11 @@ import argparse
 import json
 import sys
 import tempfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 import os
+import subprocess
 
 # Support both:
 #   python -m online_dfs_agent.main
@@ -35,6 +36,11 @@ from online_dfs_agent.llm.llm_client import (
     LLMClientProtocol,
     OllamaNativeLLMClient,
     OpenAICompatibleLLMClient,
+)
+
+from online_dfs_agent.evaluation.results.result_writer import (
+    pipeline_result_to_dict,
+    write_pipeline_result,
 )
 
 from online_dfs_agent.modules.actions.actions_generator import LLMActionGenerator
@@ -555,8 +561,8 @@ def run_webarena_task(
         )
 
         completion_detector = LLMCompletionDetector(
-                llm_client=llm_client
-            )
+            llm_client=llm_client
+        )
 
         action_generator = LLMActionGenerator(
             llm_client=llm_client
@@ -586,37 +592,22 @@ def run_webarena_task(
 
 def print_pipeline_result(
     result: PipelineRunResult,
+    *,
+    run_id: str,
 ) -> None:
     print("\n" + "=" * 100)
     print("FINAL PIPELINE RESULT")
     print("=" * 100)
     print(
         json.dumps(
-            asdict(result),
+            pipeline_result_to_dict(
+                result,
+                run_id=run_id,
+            ),
             indent=2,
             ensure_ascii=False,
         )
     )
-
-
-def parse_task_variables(
-    raw_variables: list[str] | None,
-) -> dict[str, str]:
-    variables: dict[str, str] = {}
-
-    for raw_variable in raw_variables or []:
-        name, separator, value = raw_variable.partition("=")
-        name = name.strip()
-
-        if not separator or not name:
-            raise ValueError(
-                "Task variables must use NAME=VALUE format. "
-                f"Received: {raw_variable!r}"
-            )
-
-        variables[name] = value
-
-    return variables
 
 
 def apply_cli_overrides(
@@ -799,6 +790,18 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--run-id",
+        type=str,
+        required=True,
+        help="Unique identifier for this experiment run.",
+    )
+    parser.add_argument(
+        "--result-json",
+        type=Path,
+        default=None,
+        help="Optional path for the structured run result JSON.",
+    )
+    parser.add_argument(
         "--plan-step",
         action="append",
         default=None,
@@ -889,16 +892,41 @@ def parse_args() -> argparse.Namespace:
     )
     return parser.parse_args()
 
-def run_scripts( config: WebArenaRunConfig) -> None:
+def pre_run_scripts(
+    config: WebArenaRunConfig,
+) -> None:
+    scripts_directory = (
+        Path(__file__).resolve().parents[2]
+        / "scripts"
+    )
+
     if config.reset_docker_container:
         print("Resetting Docker container...")
-        reset_docker_script = Path(__file__).resolve().parents[2] / "scripts" / "reset_docker_container.sh"
-        os.system(f"bash {reset_docker_script}")
+
+        subprocess.run(
+            [
+                "bash",
+                str(
+                    scripts_directory
+                    / "reset_docker_container.sh"
+                ),
+            ],
+            check=True,
+        )
 
     if config.reset_ui_state:
         print("Resetting UI state...")
-        reset_ui_script = Path(__file__).resolve().parents[2] / "scripts" / "reset_ui_state.sh"
-        os.system(f"bash {reset_ui_script}")
+
+        subprocess.run(
+            [
+                "bash",
+                str(
+                    scripts_directory
+                    / "reset_ui_state.sh"
+                ),
+            ],
+            check=True,
+        )
 
 
 def main() -> PipelineRunResult:
@@ -913,14 +941,26 @@ def main() -> PipelineRunResult:
         args=args,
     )
     
-    run_scripts(config)
+    pre_run_scripts(config)
     
     result = run_webarena_task(
         task_id=args.task_id,
         config=config,
     )
 
-    print_pipeline_result(result)
+    print_pipeline_result(result, run_id=args.run_id)
+    
+    if args.result_json is not None:
+        write_pipeline_result(
+            result=result,
+            run_id=args.run_id,
+            output_path=args.result_json,
+        )
+
+        print(
+            "Structured result saved to:",
+            args.result_json,
+        )
 
     return result
 

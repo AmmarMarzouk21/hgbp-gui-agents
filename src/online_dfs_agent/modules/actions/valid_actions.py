@@ -17,13 +17,16 @@ from online_dfs_agent.utils.constants import (
     SPECIAL_KEYS,
     TYPING_MAX_LENGTH,
 )
+from online_dfs_agent.modules.actions.element_context import (
+    clean_context_keyword,
+)
 
 EXCLUDED_LINK_NAMES = {
     "privacy policy",
     "report an issue",
     "find partners & extensions",
     "go to advanced reporting",
-    "Advanced Reporting",
+    "advanced reporting",
     "what is this?",
 }
 
@@ -754,16 +757,11 @@ class ValidActions:
         if element.role.lower() != "link":
             return False
 
-        name = re.sub(
-            r"[\ue000-\uf8ff]",
-            " ",
-            element.name or "",
+        name = clean_context_keyword(
+            element.name or ""
         )
 
-        name = re.sub(
-            r"\s+",
-            " ",
-            name,
-        ).strip().casefold()
+        if not name:
+            return False
 
-        return name in EXCLUDED_LINK_NAMES
+        return name.casefold() in EXCLUDED_LINK_NAMES

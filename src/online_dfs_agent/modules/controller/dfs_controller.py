@@ -4,13 +4,15 @@ from typing import Protocol
 
 from online_dfs_agent.modules.actions.gui_action import GUIAction
 from online_dfs_agent.modules.actions.semantic_action_rebinder import (
-    ActionRebindingError,
     canonical_element_role,
     normalize_element_text,
     rebind_action,
 )
 from online_dfs_agent.modules.state.gui_state import (
     GUIState,
+)
+from online_dfs_agent.modules.actions.actions_errors import (
+    ActionRebindingError,
 )
 from online_dfs_agent.modules.memory.state_memory import StateMemory
 from online_dfs_agent.modules.memory.failure_memory import FailureMemory

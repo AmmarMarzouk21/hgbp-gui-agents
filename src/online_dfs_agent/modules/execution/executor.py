@@ -24,8 +24,13 @@ from online_dfs_agent.modules.controller.dfs_controller import (
     DFSDecisionType,
 )
 from online_dfs_agent.modules.actions.semantic_action_rebinder import (
-    ActionRebindingError,
     rebind_action,
+)
+from online_dfs_agent.modules.execution.execution_errors import (
+    ReplayError,
+)
+from online_dfs_agent.modules.actions.actions_errors import (
+    ActionRebindingError,
 )
 from online_dfs_agent.modules.memory.episode_trace import EpisodeTrace
 from online_dfs_agent.modules.state.gui_state import GUIState
@@ -232,12 +237,17 @@ class Executor:
             len(target_state.path_actions)
             != len(target_state.path_source_states)
         ):
-            raise RuntimeError(
-                "Invalid replay path: path_actions and "
-                "path_source_states have different lengths. "
-                f"actions={len(target_state.path_actions)}, "
-                f"source_states="
-                f"{len(target_state.path_source_states)}"
+            raise ReplayError(
+                (
+                    "Invalid replay path: path_actions and "
+                    "path_source_states have different lengths. "
+                    f"actions={len(target_state.path_actions)}, "
+                    f"source_states="
+                    f"{len(target_state.path_source_states)}"
+                ),
+                state=decision.state,
+                reset_performed=False,
+                replayed_action_count=0,
             )
 
         # Reset WebArena to its clean initial logged-in state.
@@ -284,12 +294,17 @@ class Executor:
                 current_state.state_id
                 != original_source_state.state_id
             ):
-                raise RuntimeError(
-                    "Replay source-state mismatch at step "
-                    f"{replay_index}: expected "
-                    f"{original_source_state.state_id}, "
-                    f"got {current_state.state_id}. "
-                    f"Action: {stored_action.to_raw()}"
+                raise ReplayError(
+                    (
+                        "Replay source-state mismatch at step "
+                        f"{replay_index}: expected "
+                        f"{original_source_state.state_id}, "
+                        f"got {current_state.state_id}. "
+                        f"Action: {stored_action.to_raw()}"
+                    ),
+                    state=current_state,
+                    reset_performed=True,
+                    replayed_action_count=len(replay_actions),
                 )
 
             # Translate the old action element ID into the ID of
@@ -301,10 +316,15 @@ class Executor:
                     new_state=current_state,
                 )
             except ActionRebindingError as exc:
-                raise RuntimeError(
-                    "Replay action rebinding failed at step "
-                    f"{replay_index}: "
-                    f"{stored_action.to_raw()}"
+                raise ReplayError(
+                    (
+                        "Replay action rebinding failed at step "
+                        f"{replay_index}: "
+                        f"{stored_action.to_raw()}"
+                    ),
+                    state=current_state,
+                    reset_performed=True,
+                    replayed_action_count=len(replay_actions),
                 ) from exc
 
             print(
@@ -331,6 +351,11 @@ class Executor:
             replay_actions.append(stored_action)
             replay_action_records.append(action_record)
             step_results.append(step_result)
+            
+            self._record_episode_step(
+                action=stored_action,
+                step_result=step_result,
+            )
 
             # Reconstruct the logical path metadata up to this step.
             current_state = self.state_observer.to_state(
@@ -400,22 +425,21 @@ class Executor:
                     )
 
                 else:
-
-                    raise RuntimeError(
-                        "Replay successor-state mismatch at step "
-                        f"{replay_index}: action "
-                        f"{stored_action.to_raw()!r} expected "
-                        f"state {expected_state.state_id}, "
-                        f"but produced "
-                        f"{current_state.state_id}. "
-                        f"Difference="
-                        f"{difference * 100:.2f}%."
+                    raise ReplayError(
+                        (
+                            "Replay successor-state mismatch at step "
+                            f"{replay_index}: action "
+                            f"{stored_action.to_raw()!r} expected "
+                            f"state {expected_state.state_id}, "
+                            f"but produced "
+                            f"{current_state.state_id}. "
+                            f"Difference="
+                            f"{difference * 100:.2f}%."
+                        ),
+                        state=current_state,
+                        reset_performed=True,
+                        replayed_action_count=len(replay_actions),
                     )
-
-            self._record_episode_step(
-                action=stored_action,
-                step_result=step_result,
-            )
 
             if (
                 self.stop_replay_if_env_done
@@ -425,10 +449,15 @@ class Executor:
 
         # Final guarantee: replay must end at the requested state.
         if current_state.state_id != target_state.state_id:
-            raise RuntimeError(
-                "Replay ended at the wrong state: "
-                f"expected {target_state.state_id}, "
-                f"got {current_state.state_id}."
+            raise ReplayError(
+                (
+                    "Replay ended at the wrong state: "
+                    f"expected {target_state.state_id}, "
+                    f"got {current_state.state_id}."
+                ),
+                state=current_state,
+                reset_performed=True,
+                replayed_action_count=len(replay_actions),
             )
 
         time_taken = time.time() - start_time
