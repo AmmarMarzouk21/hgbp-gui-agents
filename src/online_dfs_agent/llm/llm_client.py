@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
-from typing import Protocol
-from urllib import response
-import requests
-
-from dataclasses import dataclass, field
 import time
+from dataclasses import dataclass, field
+from typing import Protocol
 
 import openai
+import requests
 
 from online_dfs_agent.llm.llm_telemetry import (
     LLMTelemetry,
@@ -417,6 +414,12 @@ class OpenAICompatibleLLMClient:
 @dataclass
 class MockLLMClient:
     response: str
+    model: str = "mock"
+
+    telemetry: LLMTelemetry = field(
+        default_factory=LLMTelemetry,
+        repr=False,
+    )
 
     def chat(
         self,
@@ -425,5 +428,16 @@ class MockLLMClient:
         temperature: float = 0.0,
         top_p: float = 0.95,
         max_tokens: int = 512,
+        reasoning_effort: str = "none",
+        module: str = "unknown",
+        phase: str = "agent",
     ) -> str:
         return self.response
+
+    def public_config(
+        self,
+    ) -> dict[str, object]:
+        return {
+            "client": "mock",
+            "model": self.model,
+        }

@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from logging import config
 import sys
 import tempfile
-from dataclasses import dataclass, field, asdict, replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Mapping
 import os
@@ -49,17 +48,12 @@ from online_dfs_agent.llm.llm_client import (
 from online_dfs_agent.evaluation.results.result_writer import (
     pipeline_result_to_dict,
     write_pipeline_result,
+    collect_git_metadata,
+    collect_system_metadata,
 )
 
 from online_dfs_agent.modules.actions.valid_actions import (
     ValidActions,
-)
-
-from online_dfs_agent.evaluation.results.result_writer import (
-    collect_git_metadata,
-    collect_system_metadata,
-    pipeline_result_to_dict,
-    write_pipeline_result,
 )
 
 from online_dfs_agent.modules.actions.actions_generator import LLMActionGenerator
@@ -289,6 +283,7 @@ def run_webarena_task(
     *,
     task_id: int,
     config: WebArenaRunConfig,
+    llm_client: LLMClientProtocol,
 ) -> PipelineRunResult:
     task_config = load_webarena_task_config(
         task_id=task_id,
@@ -330,10 +325,6 @@ def run_webarena_task(
         )
 
         env = make_env(config)
-        
-        llm_client = build_llm_client(
-            config.llm
-        )
 
         planner = LLMPlanner(
             llm_client=llm_client,

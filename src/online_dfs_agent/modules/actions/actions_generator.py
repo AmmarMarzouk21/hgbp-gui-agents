@@ -122,7 +122,7 @@ class LLMActionGenerator:
             max_tokens=self.max_tokens,
             top_p=self.top_p,
             reasoning_effort=self.reasoning_effort,
-            module="actions_generator",
+            module="action_generator",
             phase="agent",
         )
 
