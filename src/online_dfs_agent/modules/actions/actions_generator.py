@@ -57,6 +57,7 @@ class LLMActionGenerator:
     base_action_generator: ValidActions = field(default_factory=ValidActions)
 
     temperature: float = 0.0
+    top_p: float = 0.95
     max_tokens: int = 25000
     reasoning_effort: str = "medium"
 
@@ -114,16 +115,17 @@ class LLMActionGenerator:
         )
 
         user_prompt = self._user_prompt(context, candidates=all_actions)
-        start_time = time.time()
         response = self.llm_client.chat(
             system_prompt=self._system_prompt(),
             user_prompt=user_prompt,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
-            reasoning_effort=self.reasoning_effort
+            top_p=self.top_p,
+            reasoning_effort=self.reasoning_effort,
+            module="actions_generator",
+            phase="agent",
         )
-        time_taken = time.time() - start_time
-        print(f"LLMActionGenerator: LLM response time: {time_taken:.2f} seconds")
+
         print("LLMActionGenerator response:", response)
 
         kept_actions = self._parse_response_preserve_candidate_order(

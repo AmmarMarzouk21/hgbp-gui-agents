@@ -50,6 +50,9 @@ def install_webarena_local_judges(
             temperature=0.0,
             top_p=1.0,
             max_tokens=768,
+            reasoning_effort="none",
+            module="webarena_local_fuzzy_judge",
+            phase="evaluation",
         ).lower()
 
         print(
@@ -109,6 +112,9 @@ def install_webarena_local_judges(
             temperature=0.0,
             top_p=1.0,
             max_tokens=768,
+            reasoning_effort="none",
+            module="webarena_unachievable_judge",
+            phase="evaluation",
         ).lower()
 
         print(

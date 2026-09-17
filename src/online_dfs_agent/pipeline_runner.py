@@ -32,6 +32,7 @@ from online_dfs_agent.modules.execution.execution_errors import (
 )
 from online_dfs_agent.evaluation.metrics.run_metrics import (
     RunMetrics,
+    record_backtrack_decision,
     record_execution_metrics,
     finalize_agent_metrics
 )
@@ -52,7 +53,13 @@ class PipelineRunConfig:
     max_dfs_decisions: int = 50
     task_id: int | None = None
     print_observations: bool = True
+    state_hash_size: int = 16
+    strip_element_ids_from_state_id: bool = True
+    strip_focus_flags: bool = True
 
+    reset_trace_on_backtrack: bool = True
+    stop_replay_if_env_done: bool = True
+    state_difference_tolerance: float = 0.05
 
 @dataclass(frozen=True)
 class PipelineRunResult:
@@ -236,7 +243,15 @@ def run_pipeline(
     planner creates one from the initial state.
     """
     adapter = WebArenaAdapter(env)
-    observer = StateObserver()
+    observer = StateObserver(
+        hash_size=config.state_hash_size,
+        strip_element_ids_from_state_id=(
+            config.strip_element_ids_from_state_id
+        ),
+        strip_focus_flags=(
+            config.strip_focus_flags
+        ),
+    )
     episode_trace = EpisodeTrace()
     execution_memory = ExecutionMemory()
 
@@ -252,8 +267,22 @@ def run_pipeline(
     executor = Executor(
         adapter=adapter,
         state_observer=observer,
-        task_config_path=config.task_config_path,
+        task_config_path=(
+            config.task_config_path
+        ),
         episode_trace=episode_trace,
+
+        reset_trace_on_backtrack=(
+            config.reset_trace_on_backtrack
+        ),
+
+        stop_replay_if_env_done=(
+            config.stop_replay_if_env_done
+        ),
+
+        state_difference_tolerance=(
+            config.state_difference_tolerance
+        ),
     )
 
     try:
@@ -316,6 +345,10 @@ def run_pipeline(
                 completion_context=completion_context,
                 action_generator_context=action_generation_context,
             )
+            record_backtrack_decision(
+                metrics=metrics,
+                decision=decision,
+            )
 
             print("DFS Decision Type:", decision.decision_type)
             print(
@@ -344,6 +377,7 @@ def run_pipeline(
                         controller=controller,
                         agent_start_time=agent_start_time,
                         agent_end_time=time.time(),
+                        final_state=state,
                     )
 
                     return PipelineRunResult(
@@ -365,6 +399,7 @@ def run_pipeline(
                     controller=controller,
                     agent_start_time=agent_start_time,
                     agent_end_time=agent_end_time,
+                    final_state=state,
                 )
                 
                 print(
@@ -470,6 +505,7 @@ def run_pipeline(
                     controller=controller,
                     agent_start_time=agent_start_time,
                     agent_end_time=time.time(),
+                    final_state=exc.state,
                 )
 
                 print(
@@ -514,6 +550,7 @@ def run_pipeline(
                     controller=controller,
                     agent_start_time=agent_start_time,
                     agent_end_time=time.time(),
+                    final_state=state,
                 )
                 return PipelineRunResult(
                     task_id=config.task_id,
@@ -533,6 +570,7 @@ def run_pipeline(
             controller=controller,
             agent_start_time=agent_start_time,
             agent_end_time=time.time(),
+            final_state=state,
         )
         return PipelineRunResult(
             task_id=config.task_id,

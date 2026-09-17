@@ -6,10 +6,20 @@ from typing import Protocol
 from urllib import response
 import requests
 
+from dataclasses import dataclass, field
+import time
+
 import openai
+
+from online_dfs_agent.llm.llm_telemetry import (
+    LLMTelemetry,
+)
 
 
 class LLMClientProtocol(Protocol):
+    model: str
+    telemetry: LLMTelemetry
+
     def chat(
         self,
         system_prompt: str,
@@ -18,7 +28,14 @@ class LLMClientProtocol(Protocol):
         top_p: float = 0.95,
         max_tokens: int = 512,
         reasoning_effort: str = "none",
+        module: str = "unknown",
+        phase: str = "agent",
     ) -> str:
+        ...
+
+    def public_config(
+        self,
+    ) -> dict[str, object]:
         ...
 
 @dataclass
@@ -37,6 +54,10 @@ class OllamaNativeLLMClient:
         "MODEL_NAME",
         "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:UD-Q4_K_XL",
     )
+    telemetry: LLMTelemetry = field(
+        default_factory=LLMTelemetry,
+        repr=False,
+    )
     base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434")
     num_ctx: int = int(os.getenv("OLLAMA_NUM_CTX", "64000"))
     timeout: int = 300
@@ -48,7 +69,9 @@ class OllamaNativeLLMClient:
         temperature: float = 0.0,
         top_p: float = 0.95,
         max_tokens: int = 512,
-        reasoning_effort: str = "none",  # ignored for native Ollama
+        reasoning_effort: str = "none", 
+        module: str = "unknown",
+        phase: str = "agent",
     ) -> str:
         url = f"{self.base_url}/api/chat"
         print(f"LLMClient Configs: model={self.model}, num_ctx={self.num_ctx}, temperature={temperature}, top_p={top_p}, max_tokens={max_tokens}, reasoning_effort={reasoning_effort}")
@@ -73,40 +96,146 @@ class OllamaNativeLLMClient:
                 "num_predict": max_tokens,
             },
         }
+        
+        start_time = time.perf_counter()
+        content = ""
 
-        response = requests.post(url, json=payload, timeout=self.timeout)
-        if not response.ok:
-            print("Ollama status:", response.status_code)
-            print("Ollama error:", response.text)
-        response.raise_for_status()
+        try:
+            response = requests.post(
+                url,
+                json=payload,
+                timeout=self.timeout,
+            )
 
-        data = response.json()
+            response.raise_for_status()
 
-        message = data.get("message", {})
-        content = message.get("content", "")
+            data = response.json()
 
-        print(f"LLMClient: Ollama response: {message}")
+            message = data.get("message", {})
+            content = message.get("content", "")
+            
+            print(f"LLMClient: Ollama response: {message}")
+
+            prompt_tokens = data.get(
+                "prompt_eval_count"
+            )
+            completion_tokens = data.get(
+                "eval_count"
+            )
+
+            total_tokens = None
+
+            if (
+                isinstance(prompt_tokens, int)
+                and isinstance(completion_tokens, int)
+            ):
+                total_tokens = (
+                    prompt_tokens
+                    + completion_tokens
+                )
+
+        except Exception as exc:
+            self.telemetry.add(
+                module=module,
+                phase=phase,
+                client="ollama_native",
+                model=self.model,
+                duration_seconds=(
+                    time.perf_counter() - start_time
+                ),
+                temperature=temperature,
+                top_p=top_p,
+                max_tokens=max_tokens,
+                reasoning_effort=reasoning_effort,
+                prompt_chars=(
+                    len(system_prompt)
+                    + len(user_prompt)
+                ),
+                response_chars=len(content),
+                success=False,
+                error=str(exc),
+            )
+            raise
+
+        self.telemetry.add(
+            module=module,
+            phase=phase,
+            client="ollama_native",
+            model=self.model,
+            duration_seconds=(
+                time.perf_counter() - start_time
+            ),
+            temperature=temperature,
+            top_p=top_p,
+            max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
+            prompt_chars=(
+                len(system_prompt)
+                + len(user_prompt)
+            ),
+            response_chars=len(content),
+            prompt_tokens=(
+                prompt_tokens
+                if isinstance(prompt_tokens, int)
+                else None
+            ),
+            completion_tokens=(
+                completion_tokens
+                if isinstance(completion_tokens, int)
+                else None
+            ),
+            total_tokens=total_tokens,
+        )
 
         return content.strip()
+
+
+    def public_config(
+        self,
+    ) -> dict[str, object]:
+        return {
+            "client": "ollama_native",
+            "model": self.model,
+            "base_url": self.base_url,
+            "num_ctx": self.num_ctx,
+            "timeout_seconds": self.timeout,
+        }
+        
 
 @dataclass
 class OpenAICompatibleLLMClient:
     """
-    Works with:
-    - Ollama OpenAI-compatible endpoint
-    - LM Studio OpenAI-compatible endpoint
-    - OpenAI API later if needed
+    OpenAI-compatible chat client.
 
-    Currently uses old openai package style:
-        openai.ChatCompletion.create(...)
+    Works with compatible endpoints such as:
+    - Ollama OpenAI-compatible API
+    - LM Studio
+    - OpenAI-compatible model servers
+
+    LLM call timing and usage are recorded in telemetry.
     """
 
     model: str = os.getenv(
         "MODEL_NAME",
         "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:UD-Q4_K_XL",
     )
-    base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434") 
-    api_key: str = os.getenv("OPENAI_API_KEY", "ollama")
+
+    telemetry: LLMTelemetry = field(
+        default_factory=LLMTelemetry,
+        repr=False,
+    )
+
+    base_url: str = os.getenv(
+        "LLM_BASE_URL",
+        "http://localhost:11434",
+    )
+
+    api_key: str = os.getenv(
+        "OPENAI_API_KEY",
+        "ollama",
+    )
+
+    timeout: int = 300
 
     def chat(
         self,
@@ -115,31 +244,174 @@ class OpenAICompatibleLLMClient:
         temperature: float = 0.0,
         top_p: float = 0.95,
         max_tokens: int = 512,
-        reasoning_effort: str = "none" #Optional parameter to control reasoning effort, can be "none", "low", "medium", or "high"
+        reasoning_effort: str = "none",
+        module: str = "unknown",
+        phase: str = "agent",
     ) -> str:
-        openai.api_base = self.base_url.rstrip("/") + "/v1"
+        openai.api_base = (
+            self.base_url.rstrip("/")
+            + "/v1"
+        )
         openai.api_key = self.api_key
 
-        response = openai.ChatCompletion.create(
-            model=self.model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": system_prompt,
-                },
-                {
-                    "role": "user",
-                    "content": user_prompt,
-                },
-            ],
-            temperature=temperature,
-            top_p=top_p,
-            max_completion_tokens=max_tokens,
-            reasoning_effort=reasoning_effort
+        print(
+            "LLMClient Configs: "
+            f"model={self.model}, "
+            f"temperature={temperature}, "
+            f"top_p={top_p}, "
+            f"max_tokens={max_tokens}, "
+            f"reasoning_effort={reasoning_effort}"
         )
 
-        print(f"LLMClient: LLM response: {response['choices'][0]['message']}")
-        return response["choices"][0]["message"]["content"].strip()
+        start_time = time.perf_counter()
+        content = ""
+
+        try:
+            response = (
+                openai.ChatCompletion.create(
+                    model=self.model,
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": system_prompt,
+                        },
+                        {
+                            "role": "user",
+                            "content": user_prompt,
+                        },
+                    ],
+                    temperature=temperature,
+                    top_p=top_p,
+                    max_tokens=max_tokens,
+                    reasoning_effort=reasoning_effort,
+                    request_timeout=self.timeout,
+                )
+            )
+
+            message = response[
+                "choices"
+            ][0]["message"]
+
+            content = (
+                message.get(
+                    "content",
+                    "",
+                )
+                or ""
+            )
+
+            print(
+                "LLMClient: "
+                "OpenAI-compatible response:",
+                message,
+            )
+
+            usage = response.get(
+                "usage",
+                {},
+            )
+
+            prompt_tokens = usage.get(
+                "prompt_tokens"
+            )
+
+            completion_tokens = usage.get(
+                "completion_tokens"
+            )
+
+            total_tokens = usage.get(
+                "total_tokens"
+            )
+
+        except Exception as exc:
+            self.telemetry.add(
+                module=module,
+                phase=phase,
+                client="openai_compatible",
+                model=self.model,
+                duration_seconds=(
+                    time.perf_counter()
+                    - start_time
+                ),
+                temperature=temperature,
+                top_p=top_p,
+                max_tokens=max_tokens,
+                reasoning_effort=(
+                    reasoning_effort
+                ),
+                prompt_chars=(
+                    len(system_prompt)
+                    + len(user_prompt)
+                ),
+                response_chars=len(content),
+                success=False,
+                error=str(exc),
+            )
+
+            raise
+
+        self.telemetry.add(
+            module=module,
+            phase=phase,
+            client="openai_compatible",
+            model=self.model,
+            duration_seconds=(
+                time.perf_counter()
+                - start_time
+            ),
+            temperature=temperature,
+            top_p=top_p,
+            max_tokens=max_tokens,
+            reasoning_effort=(
+                reasoning_effort
+            ),
+            prompt_chars=(
+                len(system_prompt)
+                + len(user_prompt)
+            ),
+            response_chars=len(content),
+            prompt_tokens=(
+                prompt_tokens
+                if isinstance(
+                    prompt_tokens,
+                    int,
+                )
+                else None
+            ),
+            completion_tokens=(
+                completion_tokens
+                if isinstance(
+                    completion_tokens,
+                    int,
+                )
+                else None
+            ),
+            total_tokens=(
+                total_tokens
+                if isinstance(
+                    total_tokens,
+                    int,
+                )
+                else None
+            ),
+        )
+
+        return content.strip()
+
+    def public_config(
+        self,
+    ) -> dict[str, object]:
+        return {
+            "client": "openai_compatible",
+            "model": self.model,
+            "base_url": self.base_url,
+            "num_ctx": None,
+            "timeout_seconds": self.timeout,
+            "api_key_configured": bool(
+                self.api_key
+            ),
+        }
+
 
 
 @dataclass

@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import argparse
 import json
+from logging import config
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict, replace
 from pathlib import Path
 from typing import Mapping
 import os
 import subprocess
+from datetime import datetime, timezone
 
 # Support both:
 #   python -m online_dfs_agent.main
@@ -21,6 +23,12 @@ if __package__ in {None, ""}:
         sys.path.insert(0, str(SRC_DIR))
 
 from browser_env import ScriptBrowserEnv
+
+from online_dfs_agent.config.run_config import (
+    LLMRunConfig,
+    WebArenaRunConfig,
+    load_run_config,
+)
 
 from online_dfs_agent.modules.planning.task_plan import (
     PlanStep,
@@ -43,44 +51,29 @@ from online_dfs_agent.evaluation.results.result_writer import (
     write_pipeline_result,
 )
 
+from online_dfs_agent.modules.actions.valid_actions import (
+    ValidActions,
+)
+
+from online_dfs_agent.evaluation.results.result_writer import (
+    collect_git_metadata,
+    collect_system_metadata,
+    pipeline_result_to_dict,
+    write_pipeline_result,
+)
+
 from online_dfs_agent.modules.actions.actions_generator import LLMActionGenerator
 from online_dfs_agent.modules.completion.completion_detector import LLMCompletionDetector
 from online_dfs_agent.modules.planning.planner import LLMPlanner
 
-DEFAULT_WEBARENA_ROOT = Path.home() / "projects" / "webarena"
-
 DEFAULT_PIPELINE_CONFIG = (
-    Path(__file__).resolve().parents[2]
+    Path(__file__).resolve().parent
     / "config"
     / "pipeline.json"
 )
 
 DEFAULT_MODEL = "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:UD-Q4_K_XL"
 
-
-@dataclass(frozen=True)
-class LLMRunConfig:
-    client: str = "ollama_native"
-
-    model: str | None = None
-    base_url: str | None = None
-    api_key: str | None = None
-    num_ctx: int | None = None
-
-@dataclass(frozen=True)
-class WebArenaRunConfig:
-    llm: LLMRunConfig = field(
-        default_factory=LLMRunConfig
-    )
-    use_planner: bool = True
-    plan_steps: tuple[str, ...] | None = None
-    max_dfs_decisions: int = 50
-    webarena_root: Path = DEFAULT_WEBARENA_ROOT
-    headless: bool = False
-    current_viewport_only: bool = False
-    print_observations: bool = True
-    reset_docker_container: bool = False
-    reset_ui_state: bool = False
 
 def build_llm_client(
     config: LLMRunConfig,
@@ -118,227 +111,20 @@ def build_llm_client(
             model=model,
             base_url=base_url,
             num_ctx=num_ctx,
+            timeout=config.timeout_seconds,
         )
 
     if config.client == "openai_compatible":
         return OpenAICompatibleLLMClient(
             model=model,
-            base_url=(
-                base_url.rstrip("/")
-                + "/v1"
-            ),
+            base_url=base_url,
             api_key=api_key,
+            timeout=config.timeout_seconds,
         )
 
     raise ValueError(
         f"Unknown LLM client: {config.client}"
     )
-
-def load_run_config(
-    config_path: str | Path,
-) -> WebArenaRunConfig:
-    """
-    Load one agent-run configuration from JSON.
-    """
-    path = Path(config_path).expanduser().resolve()
-
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Run config not found: {path}"
-        )
-
-    with path.open("r", encoding="utf-8") as file:
-        data = json.load(file)
-
-    if not isinstance(data, dict):
-        raise ValueError(
-            f"Run config must be a JSON object: {path}"
-        )
-
-    return run_config_from_mapping(data)
-
-def llm_config_from_mapping(
-    data: Mapping[str, object],
-) -> LLMRunConfig:
-    raw_llm = data.get("llm", {})
-
-    if not isinstance(raw_llm, dict):
-        raise ValueError(
-            "Run config field 'llm' must be an object."
-        )
-
-    client = raw_llm.get(
-        "client",
-        "ollama_native",
-    )
-
-    if client not in {
-        "ollama_native",
-        "openai_compatible",
-    }:
-        raise ValueError(
-            "llm.client must be "
-            "'ollama_native' or "
-            "'openai_compatible'."
-        )
-
-    model = raw_llm.get("model")
-    base_url = raw_llm.get("base_url")
-    api_key = raw_llm.get("api_key")
-    num_ctx = raw_llm.get("num_ctx")
-
-    for name, value in {
-        "model": model,
-        "base_url": base_url,
-        "api_key": api_key,
-    }.items():
-        if (
-            value is not None
-            and not isinstance(value, str)
-        ):
-            raise ValueError(
-                f"llm.{name} must be a string or null."
-            )
-
-    if (
-        num_ctx is not None
-        and (
-            not isinstance(num_ctx, int)
-            or num_ctx <= 0
-        )
-    ):
-        raise ValueError(
-            "llm.num_ctx must be a positive "
-            "integer or null."
-        )
-
-    return LLMRunConfig(
-        client=client,
-        model=model,
-        base_url=base_url,
-        api_key=api_key,
-        num_ctx=num_ctx,
-    )
-
-def run_config_from_mapping(
-    data: Mapping[str, object],
-) -> WebArenaRunConfig:
-    
-    use_planner = _read_bool(
-        data,
-        "use_planner",
-        default=True,
-    )
-
-    raw_plan_steps = data.get("plan_steps")
-
-    plan_steps: tuple[str, ...] | None
-
-    if raw_plan_steps is None:
-        plan_steps = None
-
-    elif (
-        isinstance(raw_plan_steps, list)
-        and all(
-            isinstance(step, str)
-            for step in raw_plan_steps
-        )
-    ):
-        plan_steps = tuple(
-            step.strip()
-            for step in raw_plan_steps
-            if step.strip()
-        )
-
-    else:
-        raise ValueError(
-            "Run config field 'plan_steps' must be null "
-            "or a list of strings."
-        )
-
-    if not use_planner and not plan_steps:
-        raise ValueError(
-            "Run config has use_planner=false, but "
-            "no plan_steps were provided."
-        )
-
-    max_dfs_decisions = data.get(
-        "max_dfs_decisions",
-        50,
-    )
-
-    if (
-        not isinstance(max_dfs_decisions, int)
-        or max_dfs_decisions <= 0
-    ):
-        raise ValueError(
-            "Run config field 'max_dfs_decisions' "
-            "must be a positive integer."
-        )
-
-    raw_webarena_root = data.get(
-        "webarena_root",
-        str(DEFAULT_WEBARENA_ROOT),
-    )
-
-    if not isinstance(raw_webarena_root, str):
-        raise ValueError(
-            "Run config field 'webarena_root' "
-            "must be a string."
-        )
-        
-    llm = llm_config_from_mapping(data)
-
-    return WebArenaRunConfig(
-        llm=llm,
-        use_planner=use_planner,
-        plan_steps=plan_steps,
-        max_dfs_decisions=max_dfs_decisions,
-        webarena_root=Path(
-            raw_webarena_root
-        ).expanduser(),
-        headless=_read_bool(
-            data,
-            "headless",
-            default=False,
-        ),
-        current_viewport_only=_read_bool(
-            data,
-            "current_viewport_only",
-            default=False,
-        ),
-        print_observations=_read_bool(
-            data,
-            "print_observations",
-            default=True,
-        ),
-        reset_docker_container=_read_bool(
-            data,
-            "reset_docker_container",
-            default=False,
-        ),
-        reset_ui_state=_read_bool(
-            data,
-            "reset_ui_state",
-            default=False,
-        ),
-    )
-
-
-def _read_bool(
-    data: Mapping[str, object],
-    name: str,
-    *,
-    default: bool,
-) -> bool:
-    value = data.get(name, default)
-
-    if not isinstance(value, bool):
-        raise ValueError(
-            f"Run config field {name!r} must be boolean."
-        )
-
-    return value
 
 
 def load_webarena_task_config(
@@ -463,19 +249,17 @@ def write_runtime_task_config(
 
 
 def make_env(
-    *,
-    headless: bool,
-    current_viewport_only: bool,
+    config: WebArenaRunConfig,
 ) -> ScriptBrowserEnv:
     return ScriptBrowserEnv(
-        headless=headless,
-        observation_type="accessibility_tree",
-        current_viewport_only=current_viewport_only,
+        headless=config.headless,
+        observation_type=config.observation_type,
+        current_viewport_only=config.current_viewport_only,
         viewport_size={
-            "width": 1280,
-            "height": 720,
+            "width": config.viewport_width,
+            "height": config.viewport_height,
         },
-        sleep_after_execution=10.0,
+        sleep_after_execution=config.sleep_after_execution_seconds,
     )
 
 
@@ -545,27 +329,38 @@ def run_webarena_task(
             )
         )
 
-        env = make_env(
-            headless=config.headless,
-            current_viewport_only=(
-                config.current_viewport_only
-            ),
-        )
+        env = make_env(config)
         
         llm_client = build_llm_client(
             config.llm
         )
 
         planner = LLMPlanner(
-            llm_client=llm_client
+            llm_client=llm_client,
+            **asdict(config.planner),
         )
 
-        completion_detector = LLMCompletionDetector(
-            llm_client=llm_client
+        completion_detector = (
+            LLMCompletionDetector(
+                llm_client=llm_client,
+                **asdict(
+                    config.completion_detector
+                ),
+            )
+        )
+
+        valid_actions = ValidActions(
+            **asdict(
+                config.valid_actions
+            )
         )
 
         action_generator = LLMActionGenerator(
-            llm_client=llm_client
+            llm_client=llm_client,
+            base_action_generator=valid_actions,
+            **asdict(
+                config.action_generator
+            ),
         )
 
         return run_pipeline(
@@ -582,6 +377,34 @@ def run_webarena_task(
                 print_observations=(
                     config.print_observations
                 ),
+                state_hash_size=(
+                    config.state_observer.hash_size
+                ),
+
+                strip_element_ids_from_state_id=(
+                    config.state_observer
+                    .strip_element_ids_from_state_id
+                ),
+
+                strip_focus_flags=(
+                    config.state_observer
+                    .strip_focus_flags
+                ),
+
+                reset_trace_on_backtrack=(
+                    config.recovery
+                    .reset_trace_on_backtrack
+                ),
+
+                stop_replay_if_env_done=(
+                    config.recovery
+                    .stop_replay_if_env_done
+                ),
+
+                state_difference_tolerance=(
+                    config.recovery
+                    .state_difference_tolerance
+                ),
             ),
             plan=plan,
             planner=planner,
@@ -594,15 +417,26 @@ def print_pipeline_result(
     result: PipelineRunResult,
     *,
     run_id: str,
+    config: WebArenaRunConfig,
+    llm_client: LLMClientProtocol,
+    started_at_utc: str,
+    finished_at_utc: str,
+    experiment_metadata: dict[str, object],
 ) -> None:
     print("\n" + "=" * 100)
     print("FINAL PIPELINE RESULT")
     print("=" * 100)
+
     print(
         json.dumps(
             pipeline_result_to_dict(
-                result,
+                result=result,
                 run_id=run_id,
+                config=config,
+                llm_client=llm_client,
+                started_at_utc=started_at_utc,
+                finished_at_utc=finished_at_utc,
+                experiment_metadata=experiment_metadata,
             ),
             indent=2,
             ensure_ascii=False,
@@ -611,144 +445,115 @@ def print_pipeline_result(
 
 
 def apply_cli_overrides(
-    base: WebArenaRunConfig | None,
+    base: WebArenaRunConfig,
     args: argparse.Namespace,
 ) -> WebArenaRunConfig:
-    reset_docker_container = (
-        base.reset_docker_container
-        if base is not None
-        else False
-    )
-    reset_ui_state = (
-        base.reset_ui_state
-        if base is not None
-        else False
+    llm = replace(
+        base.llm,
+
+        client=(
+            args.llm_client
+            if args.llm_client is not None
+            else base.llm.client
+        ),
+
+        model=(
+            args.llm_model
+            if args.llm_model is not None
+            else base.llm.model
+        ),
+
+        base_url=(
+            args.llm_base_url
+            if args.llm_base_url is not None
+            else base.llm.base_url
+        ),
+
+        api_key=(
+            args.llm_api_key
+            if args.llm_api_key is not None
+            else base.llm.api_key
+        ),
+
+        num_ctx=(
+            args.llm_num_ctx
+            if args.llm_num_ctx is not None
+            else base.llm.num_ctx
+        ),
     )
 
-    if args.reset_docker_container is not None:
-        reset_docker_container = args.reset_docker_container
+    if args.use_planner is not None:
+        use_planner = (
+            args.use_planner
+        )
 
-    if args.reset_ui_state is not None:
-        reset_ui_state = args.reset_ui_state
+    elif args.plan_step is not None:
+        use_planner = False
+
+    else:
+        use_planner = (
+            base.use_planner
+        )
 
     plan_steps = (
         tuple(args.plan_step)
         if args.plan_step is not None
-        else (
-            base.plan_steps
-            if base is not None
-            else None
-        )
+        else base.plan_steps
     )
 
-    if args.use_planner is not None:
-        use_planner = args.use_planner
-    elif args.plan_step is not None:
-        use_planner = False
-    elif base is not None:
-        use_planner = base.use_planner
-    else:
-        use_planner = True
+    config = replace(
+        base,
 
-    llm = LLMRunConfig(
-        client=(
-            args.llm_client
-            if args.llm_client is not None
-            else (
-                base.llm.client
-                if base is not None
-                else "ollama_native"
-            )
-        ),
-        model=(
-            args.llm_model
-            if args.llm_model is not None
-            else (
-                base.llm.model
-                if base is not None
-                else None
-            )
-        ),
-        base_url=(
-            args.llm_base_url
-            if args.llm_base_url is not None
-            else (
-                base.llm.base_url
-                if base is not None
-                else None
-            )
-        ),
-        api_key=(
-            args.llm_api_key
-            if args.llm_api_key is not None
-            else (
-                base.llm.api_key
-                if base is not None
-                else None
-            )
-        ),
-        num_ctx=(
-            args.llm_num_ctx
-            if args.llm_num_ctx is not None
-            else (
-                base.llm.num_ctx
-                if base is not None
-                else None
-            )
-        ),
-    )
-
-    config = WebArenaRunConfig(
         llm=llm,
+
         use_planner=use_planner,
         plan_steps=plan_steps,
+
         max_dfs_decisions=(
             args.max_decisions
             if args.max_decisions is not None
-            else (
-                base.max_dfs_decisions
-                if base is not None
-                else 50
-            )
+            else base.max_dfs_decisions
         ),
+
         webarena_root=(
             args.webarena_root.expanduser()
             if args.webarena_root is not None
-            else (
-                base.webarena_root
-                if base is not None
-                else DEFAULT_WEBARENA_ROOT
-            )
+            else base.webarena_root
         ),
+
         headless=(
             args.headless
             if args.headless is not None
-            else (
-                base.headless
-                if base is not None
-                else False
-            )
+            else base.headless
         ),
+
         current_viewport_only=(
             args.current_viewport_only
-            if args.current_viewport_only is not None
-            else (
-                base.current_viewport_only
-                if base is not None
-                else False
-            )
+            if args.current_viewport_only
+            is not None
+            else base.current_viewport_only
         ),
+
         print_observations=(
             args.print_observations
-            if args.print_observations is not None
-            else (
-                base.print_observations
-                if base is not None
-                else True
-            )
+            if args.print_observations
+            is not None
+            else base.print_observations
         ),
-        reset_docker_container=reset_docker_container,
-        reset_ui_state=reset_ui_state,
+
+        reset_docker_container=(
+            args.reset_docker_container
+            if args.reset_docker_container
+            is not None
+            else base.reset_docker_container
+        ),
+
+        reset_ui_state=(
+            args.reset_ui_state
+            if args.reset_ui_state
+            is not None
+            else base.reset_ui_state
+        ),
     )
 
     if (
@@ -943,17 +748,57 @@ def main() -> PipelineRunResult:
     
     pre_run_scripts(config)
     
+    llm_client = build_llm_client(
+        config.llm
+    )
+
+    repository_root = (
+        Path(__file__).resolve().parents[2]
+    )
+
+    experiment_metadata = {
+        "code_git": collect_git_metadata(
+            repository_root
+        ),
+        "webarena_git": collect_git_metadata(
+            config.webarena_root
+        ),
+        "system": collect_system_metadata(),
+    }
+
+    started_at_utc = datetime.now(
+        timezone.utc
+    ).isoformat()
+    
     result = run_webarena_task(
         task_id=args.task_id,
         config=config,
+        llm_client=llm_client,
     )
+    
+    finished_at_utc = datetime.now(
+        timezone.utc
+    ).isoformat()
 
-    print_pipeline_result(result, run_id=args.run_id)
+    print_pipeline_result(
+        result=result,
+        run_id=args.run_id,
+        config=config,
+        llm_client=llm_client,
+        started_at_utc=started_at_utc,
+        finished_at_utc=finished_at_utc,
+        experiment_metadata=experiment_metadata,
+    )
     
     if args.result_json is not None:
         write_pipeline_result(
             result=result,
             run_id=args.run_id,
+            config=config,
+            llm_client=llm_client,
+            started_at_utc=started_at_utc,
+            finished_at_utc=finished_at_utc,
+            experiment_metadata=experiment_metadata,
             output_path=args.result_json,
         )
 

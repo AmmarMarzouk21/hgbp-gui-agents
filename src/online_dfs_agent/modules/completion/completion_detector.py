@@ -6,7 +6,6 @@ import textwrap
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 from online_dfs_agent.utils.helper_functions import *
-import time
 
 from online_dfs_agent.llm.llm_client import (
     LLMClientProtocol,
@@ -82,6 +81,7 @@ class LLMCompletionDetector:
         default_factory=OllamaNativeLLMClient
     )
     temperature: float = 0.0
+    top_p: float = 0.95
     max_tokens: int = 12500
     reasoning_effort: str = "medium"
 
@@ -93,16 +93,16 @@ class LLMCompletionDetector:
         self,
         context: CompletionContext,
     ) -> CompletionResult:
-        start_time = time.time()
         response = self.llm_client.chat(
             system_prompt=self._system_prompt(),
             user_prompt=self._user_prompt(context),
             temperature=self.temperature,
             max_tokens=self.max_tokens,
-            reasoning_effort=self.reasoning_effort
+            top_p=self.top_p,
+            reasoning_effort=self.reasoning_effort,
+            module="completion_detector",
+            phase="agent",
         )
-        time_taken = time.time() - start_time
-        print(f"LLMCompletionDetector: LLM response time: {time_taken:.2f} seconds")
         return self._parse_response(response)
 
     def _system_prompt(self) -> str:

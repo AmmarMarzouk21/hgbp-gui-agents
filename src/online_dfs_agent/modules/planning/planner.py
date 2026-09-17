@@ -4,7 +4,6 @@ import json
 import re
 import textwrap
 from dataclasses import dataclass, field
-import time
 
 from online_dfs_agent.llm.llm_client import (
     LLMClientProtocol,
@@ -62,6 +61,7 @@ class LLMPlanner:
     )
     max_steps: int = 4
     temperature: float = 0.0
+    top_p: float = 0.95
     max_tokens: int = 8192
     max_context_elements: int = 60
     max_step_chars: int = 240
@@ -89,16 +89,16 @@ class LLMPlanner:
         # print(user_prompt)
         # print("--- End of LLM Planner User Prompt ---")
 
-        start_time = time.time()
         response = self.llm_client.chat(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
-            reasoning_effort=self.reasoning_effort
+            top_p=self.top_p,
+            reasoning_effort=self.reasoning_effort,
+            module="planner",
+            phase="agent",
         )
-        time_taken = time.time() - start_time
-        print(f"LLMPlanner: LLM response time: {time_taken:.2f} seconds")
         print("--- LLM Planner Raw Response ---")
         print(response)
         print("--- End of LLM Planner Raw Response ---")
