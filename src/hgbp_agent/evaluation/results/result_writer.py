@@ -55,42 +55,13 @@ def collect_git_metadata(
     return {
         "branch": branch,
         "commit": commit,
-        "dirty": (
-            bool(status)
-            if status is not None
-            else None
-        ),
     }
 
 
 def collect_system_metadata() -> dict[str, object]:
-    gpu_names: list[str] = []
-
-    try:
-        result = subprocess.run(
-            [
-                "nvidia-smi",
-                "--query-gpu=name",
-                "--format=csv,noheader",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-
-        gpu_names = [
-            line.strip()
-            for line in result.stdout.splitlines()
-            if line.strip()
-        ]
-
-    except Exception:
-        pass
-
     return {
         "python_version": sys.version.split()[0],
         "platform": platform.platform(),
-        "gpu_names": gpu_names,
     }
 
 

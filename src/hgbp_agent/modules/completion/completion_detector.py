@@ -5,11 +5,10 @@ import re
 import textwrap
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
-from hgbp_agent.utils.helper_functions import *
+from hgbp_agent.utils.helper_functions import format_current_url
 
 from hgbp_agent.llm.llm_client import (
     LLMClientProtocol,
-    OpenAICompatibleLLMClient,
     OllamaNativeLLMClient
 )
 
@@ -70,11 +69,11 @@ class MockCompletionDetector:
 @dataclass
 class LLMCompletionDetector:
     """
-    Judge the original task independently from the generated plan.
+    Judge whether the original task is satisfied.
 
-    The plan guides exploration through the action generator. It is
-    intentionally excluded here so a weak or incorrect plan cannot redefine
-    success.
+    The original task and observed GUI evidence remain the primary
+    completion criteria. The initial plan is included only as supporting
+    context and must not redefine task success.
     """
 
     llm_client: LLMClientProtocol = field(
@@ -368,8 +367,10 @@ Rules:
 - Do not treat absence from a partial list or current page as proof that an
   item does not exist.
 - For an information, summary, comparison, counting, or analysis task:
-  return complete when the observed information is sufficient to construct
-  the requested answer, and there is enough evidence to confirm this is the exact requested information. Perform the reasoning in final_answer.
+  return complete when the observed information is sufficient to answer the
+  exact request, including any required scope or qualifiers.
+  Any needed formatting, counting, sorting, comparison, or summarization can
+  be done in final_answer and does not require further GUI interaction.
 - For a navigation task:
   return complete only when the requested destination is visibly reached and confirmed by trajectory actions.
 - For an action, creation, or modification task:

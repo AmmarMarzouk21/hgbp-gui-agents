@@ -6,7 +6,6 @@ from hgbp_agent.config.run_config import WebArenaRunConfig
 
 DEFAULT_PIPELINE_CONFIG = (
     Path(__file__).resolve().parent
-    / "config"
     / "pipeline.json"
 )
 

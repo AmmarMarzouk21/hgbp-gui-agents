@@ -63,7 +63,7 @@ class ActionGeneratorRunConfig:
     max_failed_paths: int = 10
 
     max_candidate_actions: int = 220
-    max_selected_actions: int = 10
+    max_selected_actions: int = 12
 
 
 @dataclass(frozen=True)

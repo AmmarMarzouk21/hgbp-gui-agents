@@ -53,7 +53,12 @@ def install_webarena_local_judges(
             reasoning_effort="none",
             module="webarena_local_fuzzy_judge",
             phase="evaluation",
-        ).lower()
+        ).strip().lower()
+
+        if not response:
+            raise RuntimeError(
+                "Local fuzzy judge returned an empty response."
+            )
 
         print(
             "WebArena local fuzzy judge response:",
@@ -115,7 +120,12 @@ def install_webarena_local_judges(
             reasoning_effort="none",
             module="webarena_unachievable_judge",
             phase="evaluation",
-        ).lower()
+        ).strip().lower()
+
+        if not response:
+            raise RuntimeError(
+                "Local unachievable judge returned an empty response."
+            )
 
         print(
             "WebArena local unachievable judge response:",

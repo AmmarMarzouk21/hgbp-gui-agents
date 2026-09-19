@@ -22,24 +22,33 @@ def evaluate_webarena_run(
         final_answer=final_answer,
     )
 
-    start_time = time.time()
+    start_time = time.perf_counter()
 
     try:
         score = adapter.evaluate_success(
             trajectory
         )
     except Exception as exc:
+        error_message = str(exc).strip()
+
+        if not error_message:
+            error_message = (
+                f"{type(exc).__name__}: "
+                f"{exc!r}"
+            )
+
         return WebArenaEvaluationResult(
             score=None,
             runtime_seconds=(
-                time.time() - start_time
+                time.perf_counter()
+                - start_time
             ),
-            error=str(exc),
+            error=error_message,
         )
 
     return WebArenaEvaluationResult(
         score=score,
         runtime_seconds=(
-            time.time() - start_time
+            time.perf_counter() - start_time
         ),
     )

@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 
 from hgbp_agent.llm.llm_client import (
     LLMClientProtocol,
-    OpenAICompatibleLLMClient,
     OllamaNativeLLMClient,
 )
 from hgbp_agent.modules.planning.task_plan import (

@@ -153,7 +153,7 @@ class Executor:
             raise ValueError(
                 "EXPLORE decision must contain an action"
             )
-        start_time = time.time()
+        start_time = time.perf_counter()
         agent_action = decision.action
         
         action_record = ActionHistoryRecord.capture(
@@ -161,7 +161,7 @@ class Executor:
             state=decision.state,
         )
 
-        start = time.time()
+        start = time.perf_counter()
         step_result = self._execute_agent_action(
             action=agent_action,
             state=decision.state,
@@ -169,7 +169,7 @@ class Executor:
 
         print(
             "Executor: browser/env time:",
-            time.time() - start,
+            time.perf_counter() - start,
         )
         
         # Store the stable agent action, not the temporary browser action.
@@ -183,7 +183,7 @@ class Executor:
             + (decision.state,)
         )
 
-        start = time.time()
+        start = time.perf_counter()
         new_state = self.state_observer.to_state(
             observation=step_result.observation,
             info=step_result.info,
@@ -192,13 +192,13 @@ class Executor:
         )
         print(
             "Executor: state observer time:",
-            time.time() - start,
+            time.perf_counter() - start,
         )
         self._record_episode_step(
             action=agent_action,
             step_result=step_result,
         )
-        time_taken = time.time() - start_time
+        time_taken = time.perf_counter() - start_time
         print(f"Executor: Explore Action execution time: {time_taken:.2f} seconds")
         return ExecutionResult(
             mode=ExecutionMode.EXPLORE,
@@ -223,7 +223,7 @@ class Executor:
                 "BACKTRACK decision must contain a target state"
             )
 
-        start_time = time.time()
+        start_time = time.perf_counter()
 
         target_state = decision.target_state
 
@@ -460,7 +460,10 @@ class Executor:
                 replayed_action_count=len(replay_actions),
             )
 
-        time_taken = time.time() - start_time
+        time_taken = (
+            time.perf_counter()
+            - start_time
+        )
 
         print(
             "Executor: Backtrack Replay execution time: "

@@ -13,7 +13,6 @@ from hgbp_agent.llm.llm_client import (
     OllamaNativeLLMClient,
 )
 from hgbp_agent.modules.memory.failure_memory import FailedPathRecord
-from hgbp_agent.modules.planning.task_plan import TaskPlan
 from hgbp_agent.modules.state.gui_state import GUIElement, GUIState
 from hgbp_agent.utils.constants import TYPING_MAX_LENGTH
 from hgbp_agent.utils.helper_functions import format_current_url
@@ -65,7 +64,7 @@ class LLMActionGenerator:
     max_history_observations: int = 2
     max_failed_paths: int = 10
     max_candidate_actions: int = 220
-    max_selected_actions: int = 10
+    max_selected_actions: int = 12
     
     generation_calls: int = field(
         default=0,
@@ -86,86 +85,149 @@ class LLMActionGenerator:
         default=0,
         init=False,
     )
-
+    
+    
     def get_available_actions(
         self,
         state: GUIState,
         context: ActionGenerationContext | None = None,
     ) -> list[GUIAction]:
-        
-        
+        context = self._prepare_context(
+            state=state,
+            context=context,
+        )
+
+        candidates = self._generate_candidates(
+            state=state,
+            context=context,
+        )
+
+        context = replace(
+            context,
+            all_actions=candidates,
+        )
+
+        response = self._request_action_selection(
+            context=context,
+            candidates=candidates,
+        )
+
+        selected_actions = (
+            self._parse_response_preserve_candidate_order(
+                response=response,
+                candidates=candidates,
+            )
+        )
+
+        self.selected_actions += len(
+            selected_actions
+        )
+
+        print(
+            "LLMActionGenerator kept:",
+            [
+                action.to_raw()
+                for action in selected_actions
+            ],
+        )
+
+        return selected_actions
+    
+    
+    def _prepare_context(
+        self,
+        *,
+        state: GUIState,
+        context: ActionGenerationContext | None,
+    ) -> ActionGenerationContext:
         if context is None:
-            context = ActionGenerationContext(
+            return ActionGenerationContext(
                 task_instruction="",
                 current_state=state,
             )
-        else:
-            context = replace(
-                context,
-                current_state=state,
-            )
 
+        return replace(
+            context,
+            current_state=state,
+        )
+        
+
+    def _generate_candidates(
+        self,
+        *,
+        state: GUIState,
+        context: ActionGenerationContext,
+    ) -> tuple[GUIAction, ...]:
         last_action_record = (
             context.action_history[-1]
             if context.action_history
             else None
         )
 
-        all_actions = tuple(
+        candidates = tuple(
             self.base_action_generator.get_available_actions(
                 state=state,
                 last_action_record=last_action_record,
             )
         )
-        print("LLMActionGenerator: Found", len(all_actions), "candidate actions.")
-        
-        self.generation_calls += 1
 
+        self.generation_calls += 1
         self.candidate_actions_generated += len(
-            all_actions
+            candidates
         )
-        
-        if len(all_actions) > self.max_candidate_actions:
+
+        print(
+            "LLMActionGenerator: Found",
+            len(candidates),
+            "candidate actions.",
+        )
+
+        if len(candidates) > self.max_candidate_actions:
             print(
-                "LLMActionGenerator: Truncating candidate actions to",
+                "LLMActionGenerator: "
+                "Truncating candidate actions to",
                 self.max_candidate_actions,
             )
-            all_actions = all_actions[: self.max_candidate_actions]
+
+            candidates = candidates[
+                :self.max_candidate_actions
+            ]
 
         self.candidate_actions_considered += len(
-            all_actions
+            candidates
         )
-        #print("LLMActionGenerator candidates:", [action.to_raw() for action in all_actions])
 
-        context = replace(
+        return candidates
+
+
+    def _request_action_selection(
+        self,
+        *,
+        context: ActionGenerationContext,
+        candidates: tuple[GUIAction, ...],
+    ) -> str:
+        user_prompt = self._user_prompt(
             context,
-            all_actions=all_actions,
+            candidates=candidates,
         )
 
-        user_prompt = self._user_prompt(context, candidates=all_actions)
         response = self.llm_client.chat(
             system_prompt=self._system_prompt(),
             user_prompt=user_prompt,
             temperature=self.temperature,
-            max_tokens=self.max_tokens,
             top_p=self.top_p,
+            max_tokens=self.max_tokens,
             reasoning_effort=self.reasoning_effort,
             module="action_generator",
             phase="agent",
         )
 
-        print("LLMActionGenerator response:", response)
+        print(
+            "LLMActionGenerator response:",
+            response,
+        )
 
-        kept_actions = self._parse_response_preserve_candidate_order(
-            response=response,
-            candidates=all_actions,
-        )
-        print("LLMActionGenerator kept:", [action.to_raw() for action in kept_actions])
-        self.selected_actions += len(
-            kept_actions
-        )
-        
-        return kept_actions
+        return response
 
     
     def _system_prompt(self) -> str:
@@ -184,6 +246,8 @@ class LLMActionGenerator:
             "The plan is generated at the beginning, they do not represent current state or progress. "
             "Return JSON only according to the schema in the user prompt."
         )
+
+
 
     def _user_prompt(
         self,
@@ -228,7 +292,7 @@ class LLMActionGenerator:
         Candidate actions:
         {formatted_candidates}
 
-        {ACTIONS_PROMPT}
+        {ACTIONS_PROMPT.replace("<MAX_SELECTED_ACTIONS>", str(self.max_selected_actions))}
         """.strip()
         
         # print("--- LLM Action Generator User Prompt ---")
@@ -270,7 +334,6 @@ class LLMActionGenerator:
                 fields.append(
                     self._format_tab_focus_context(
                         action,
-                        state,
                     )
                 )
             else:
@@ -294,7 +357,6 @@ class LLMActionGenerator:
     def _format_tab_focus_context(
         self,
         action: GUIAction,
-        state: GUIState,
     ) -> str:
         match = re.fullmatch(
             r"tab_focus\s+\[(\d+)\]",
@@ -752,7 +814,7 @@ Output meaning:
 Rules:
 - Sort the output candidates according to most promising.
 - Always make most promising candidates come first in the list.
-- NEVER select more than 12 candidates, keep only most promising.
+- NEVER select more than <MAX_SELECTED_CANDIDATES> candidates, keep only most promising.
 - Candidate IDs must come exactly from the Candidate actions list.
 - Candidate IDs use the format A0001, A0002, A0003, and so on.
 - Never return accessibility Observation IDs, only use candidate IDs that start with "A".
