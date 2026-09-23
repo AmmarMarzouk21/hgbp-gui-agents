@@ -1,15 +1,22 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
-
 from typing import Literal
 
 from browser_env import ScriptBrowserEnv
 
-import time
-
 from hgbp_agent.env.webarena_adapter import WebArenaAdapter
+from hgbp_agent.evaluation.metrics.run_metrics import (
+    RunMetrics,
+    finalize_agent_metrics,
+    record_backtrack_decision,
+    record_execution_metrics,
+)
 from hgbp_agent.evaluation.webarena.evaluator import evaluate_webarena_run
+from hgbp_agent.evaluation.webarena.local_fuzzy_judge import (
+    install_webarena_local_judges,
+)
 from hgbp_agent.modules.actions.action_generator_context import (
     ActionGenerationContext,
 )
@@ -24,19 +31,13 @@ from hgbp_agent.modules.completion.completion_detector import (
     CompletionResult,
 )
 from hgbp_agent.modules.controller.dfs_controller import OnlineDFSController
+from hgbp_agent.modules.execution.execution_errors import (
+    ReplayError,
+)
 from hgbp_agent.modules.execution.executor import (
     ExecutionMode,
     ExecutionResult,
     Executor,
-)
-from hgbp_agent.modules.execution.execution_errors import (
-    ReplayError,
-)
-from hgbp_agent.evaluation.metrics.run_metrics import (
-    RunMetrics,
-    record_backtrack_decision,
-    record_execution_metrics,
-    finalize_agent_metrics,
 )
 from hgbp_agent.modules.memory.episode_trace import EpisodeTrace
 from hgbp_agent.modules.memory.execution_memory import ExecutionMemory
@@ -44,8 +45,6 @@ from hgbp_agent.modules.planning.planner import LLMPlanner
 from hgbp_agent.modules.planning.task_plan import TaskPlan
 from hgbp_agent.modules.state.gui_state import GUIState
 from hgbp_agent.modules.state.state_observer import StateObserver
-
-from hgbp_agent.evaluation.webarena.local_fuzzy_judge import install_webarena_local_judges
 
 
 @dataclass(frozen=True)
@@ -110,14 +109,9 @@ def previous_observation_history(
     if not observations:
         return ()
 
-    current_observation = (
-        current_state.observation_text.strip()
-    )
+    current_observation = current_state.observation_text.strip()
 
-    if (
-        observations[-1].strip()
-        == current_observation
-    ):
+    if observations[-1].strip() == current_observation:
         return observations[:-1]
 
     return observations
@@ -176,17 +170,12 @@ def update_execution_memory(
 
     if execution_result.mode == ExecutionMode.RESET:
         execution_memory.reset()
-        execution_memory.add_state(
-            execution_result.state
-        )
+        execution_memory.add_state(execution_result.state)
         return
 
     if execution_result.mode == ExecutionMode.EXPLORE:
-        if (
-            len(execution_result.executed_actions)
-            != len(
-                execution_result.executed_action_records
-            )
+        if len(execution_result.executed_actions) != len(
+            execution_result.executed_action_records
         ):
             raise ValueError(
                 "Executed actions and semantic action records "
@@ -202,22 +191,14 @@ def update_execution_memory(
                 record=record,
             )
 
-        execution_memory.add_state(
-            execution_result.state
-        )
+        execution_memory.add_state(execution_result.state)
         return
 
-    if (
-        execution_result.mode
-        == ExecutionMode.BACKTRACK_REPLAY
-    ):
+    if execution_result.mode == ExecutionMode.BACKTRACK_REPLAY:
         execution_memory.reset()
 
-        if (
-            len(execution_result.executed_actions)
-            != len(
-                execution_result.executed_action_records
-            )
+        if len(execution_result.executed_actions) != len(
+            execution_result.executed_action_records
         ):
             raise ValueError(
                 "Replayed actions and semantic action records "
@@ -233,18 +214,13 @@ def update_execution_memory(
                 record=record,
             )
 
-        execution_memory.add_state(
-            execution_result.state
-        )
+        execution_memory.add_state(execution_result.state)
         return
 
     if execution_result.mode == ExecutionMode.NO_OP:
         return
 
-    raise ValueError(
-        f"Unknown execution mode: "
-        f"{execution_result.mode}"
-    )
+    raise ValueError(f"Unknown execution mode: " f"{execution_result.mode}")
 
 
 def run_pipeline(
@@ -265,20 +241,14 @@ def run_pipeline(
     adapter = WebArenaAdapter(env)
     observer = StateObserver(
         hash_size=config.state_hash_size,
-        strip_element_ids_from_state_id=(
-            config.strip_element_ids_from_state_id
-        ),
-        strip_focus_flags=(
-            config.strip_focus_flags
-        ),
+        strip_element_ids_from_state_id=(config.strip_element_ids_from_state_id),
+        strip_focus_flags=(config.strip_focus_flags),
     )
     episode_trace = EpisodeTrace()
     execution_memory = ExecutionMemory()
 
-    install_webarena_local_judges(
-        planner.llm_client
-    )
-    
+    install_webarena_local_judges(planner.llm_client)
+
     controller = OnlineDFSController(
         completion_detector=completion_detector,
         action_generator=action_generator,
@@ -287,29 +257,18 @@ def run_pipeline(
     executor = Executor(
         adapter=adapter,
         state_observer=observer,
-        task_config_path=(
-            config.task_config_path
-        ),
+        task_config_path=(config.task_config_path),
         episode_trace=episode_trace,
-
-        reset_trace_on_backtrack=(
-            config.reset_trace_on_backtrack
-        ),
-
-        stop_replay_if_env_done=(
-            config.stop_replay_if_env_done
-        ),
-
-        state_difference_tolerance=(
-            config.state_difference_tolerance
-        ),
+        reset_trace_on_backtrack=(config.reset_trace_on_backtrack),
+        stop_replay_if_env_done=(config.stop_replay_if_env_done),
+        state_difference_tolerance=(config.state_difference_tolerance),
     )
 
     try:
         print("Starting full pipeline run...")
         print("Task ID: ", config.task_id)
         print("LLM Client Model:", planner.llm_client.model)
-        
+
         metrics = RunMetrics()
 
         reset_result = executor.reset_to_initial_state()
@@ -318,7 +277,7 @@ def run_pipeline(
             execution_result=reset_result,
         )
         state = reset_result.state
-        
+
         agent_start_time = time.perf_counter()
 
         if plan is None:
@@ -382,16 +341,13 @@ def run_pipeline(
             )
 
             if decision.is_done:
-                print(
-                    "DFS Controller indicates the task is done."
-                )
-                
+                print("DFS Controller indicates the task is done.")
+
                 if not decision.is_success:
                     print(
-                        "Controller ended in failure; "
-                        "skipping WebArena validator."
+                        "Controller ended in failure; " "skipping WebArena validator."
                     )
-                    
+
                     finalize_agent_metrics(
                         metrics=metrics,
                         controller=controller,
@@ -415,7 +371,7 @@ def run_pipeline(
                         validator_score=None,
                         validator_error=None,
                     )
-                
+
                 agent_end_time = time.perf_counter()
 
                 finalize_agent_metrics(
@@ -425,10 +381,8 @@ def run_pipeline(
                     agent_end_time=agent_end_time,
                     final_state=state,
                 )
-                
-                print(
-                    "Running local WebArena validator..."
-                )
+
+                print("Running local WebArena validator...")
 
                 # Save these before validation because some WebArena
                 # evaluators may navigate the live browser.
@@ -441,10 +395,8 @@ def run_pipeline(
                     final_answer=decision.final_answer,
                 )
 
-                metrics.evaluation_runtime_seconds = (
-                    evaluation_result.runtime_seconds
-                )
-                
+                metrics.evaluation_runtime_seconds = evaluation_result.runtime_seconds
+
                 if evaluation_result.error is not None:
                     print(
                         "WebArena validator error:",
@@ -466,13 +418,11 @@ def run_pipeline(
                         validator_score=None,
                         validator_error=evaluation_result.error,
                     )
-                    
+
                 validator_score = evaluation_result.score
 
                 if validator_score is None:
-                    validator_error = (
-                        "WebArena validator returned no score."
-                    )
+                    validator_error = "WebArena validator returned no score."
 
                     print(
                         "WebArena validator error:",
@@ -494,15 +444,11 @@ def run_pipeline(
                         validator_score=None,
                         validator_error=validator_error,
                     )
-                    
-                validator_success = (
-                    validator_score == 1.0
-                )
-                
+
+                validator_success = validator_score == 1.0
+
                 validator_status: ValidatorStatus = (
-                    "pass"
-                    if validator_success
-                    else "fail"
+                    "pass" if validator_success else "fail"
                 )
 
                 print(
@@ -542,14 +488,11 @@ def run_pipeline(
                 if exc.reset_performed:
                     metrics.recovery_reset_count += 1
 
-                metrics.replay_actions += (
-                    exc.replayed_action_count
-                )
-                
+                metrics.replay_actions += exc.replayed_action_count
+
                 if decision.is_backtrack:
                     metrics.recovery_runtime_seconds += (
-                        time.perf_counter()
-                        - execution_start_time
+                        time.perf_counter() - execution_start_time
                     )
 
                 finalize_agent_metrics(
@@ -571,10 +514,7 @@ def run_pipeline(
                     agent_completed=False,
                     success=False,
                     final_answer=None,
-                    reason=(
-                        "Backtracking replay failed: "
-                        f"{exc}"
-                    ),
+                    reason=("Backtracking replay failed: " f"{exc}"),
                     decisions=decision_index,
                     final_state_id=exc.state.state_id,
                     final_url=exc.state.url,
@@ -584,14 +524,9 @@ def run_pipeline(
                     validator_error=None,
                 )
 
-
-            if (
-                execution_result.mode
-                == ExecutionMode.BACKTRACK_REPLAY
-            ):
+            if execution_result.mode == ExecutionMode.BACKTRACK_REPLAY:
                 metrics.recovery_runtime_seconds += (
-                    time.perf_counter()
-                    - execution_start_time
+                    time.perf_counter() - execution_start_time
                 )
             record_execution_metrics(
                 metrics=metrics,
@@ -635,7 +570,7 @@ def run_pipeline(
                     validator_score=None,
                     validator_error=None,
                 )
-                
+
         finalize_agent_metrics(
             metrics=metrics,
             controller=controller,
@@ -649,10 +584,7 @@ def run_pipeline(
             agent_completed=False,
             success=False,
             final_answer=None,
-            reason=(
-                "Maximum DFS decisions reached: "
-                f"{config.max_dfs_decisions}"
-            ),
+            reason=("Maximum DFS decisions reached: " f"{config.max_dfs_decisions}"),
             decisions=config.max_dfs_decisions,
             final_state_id=state.state_id,
             final_url=state.url,

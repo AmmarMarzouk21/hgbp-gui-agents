@@ -32,9 +32,7 @@ class LLMCallRecord:
 
 @dataclass
 class LLMTelemetry:
-    calls: list[LLMCallRecord] = field(
-        default_factory=list
-    )
+    calls: list[LLMCallRecord] = field(default_factory=list)
 
     def add(
         self,
@@ -79,42 +77,22 @@ class LLMTelemetry:
         )
 
     def to_dicts(self) -> list[dict[str, object]]:
-        return [
-            asdict(call)
-            for call in self.calls
-        ]
+        return [asdict(call) for call in self.calls]
 
     def summary(self) -> dict[str, object]:
         return {
             "overall": self._summarize(self.calls),
             "agent": self._summarize(
-                [
-                    call
-                    for call in self.calls
-                    if call.phase == "agent"
-                ]
+                [call for call in self.calls if call.phase == "agent"]
             ),
             "evaluation": self._summarize(
-                [
-                    call
-                    for call in self.calls
-                    if call.phase == "evaluation"
-                ]
+                [call for call in self.calls if call.phase == "evaluation"]
             ),
             "by_module": {
                 module: self._summarize(
-                    [
-                        call
-                        for call in self.calls
-                        if call.module == module
-                    ]
+                    [call for call in self.calls if call.module == module]
                 )
-                for module in sorted(
-                    {
-                        call.module
-                        for call in self.calls
-                    }
-                )
+                for module in sorted({call.module for call in self.calls})
             },
         }
 
@@ -124,21 +102,14 @@ class LLMTelemetry:
     ) -> dict[str, object]:
         return {
             "call_count": len(calls),
-            "runtime_seconds": sum(
-                call.duration_seconds
-                for call in calls
-            ),
+            "runtime_seconds": sum(call.duration_seconds for call in calls),
             "prompt_tokens": (
                 sum(
                     call.prompt_tokens
                     for call in calls
                     if call.prompt_tokens is not None
                 )
-                if calls
-                and all(
-                    call.prompt_tokens is not None
-                    for call in calls
-                )
+                if calls and all(call.prompt_tokens is not None for call in calls)
                 else None
             ),
             "completion_tokens": (
@@ -147,24 +118,14 @@ class LLMTelemetry:
                     for call in calls
                     if call.completion_tokens is not None
                 )
-                if calls
-                and all(
-                    call.completion_tokens is not None
-                    for call in calls
-                )
+                if calls and all(call.completion_tokens is not None for call in calls)
                 else None
             ),
             "total_tokens": (
                 sum(
-                    call.total_tokens
-                    for call in calls
-                    if call.total_tokens is not None
+                    call.total_tokens for call in calls if call.total_tokens is not None
                 )
-                if calls
-                and all(
-                    call.total_tokens is not None
-                    for call in calls
-                )
+                if calls and all(call.total_tokens is not None for call in calls)
                 else None
             ),
         }

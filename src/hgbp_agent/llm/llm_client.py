@@ -27,13 +27,12 @@ class LLMClientProtocol(Protocol):
         reasoning_effort: str = "none",
         module: str = "unknown",
         phase: str = "agent",
-    ) -> str:
-        ...
+    ) -> str: ...
 
     def public_config(
         self,
-    ) -> dict[str, object]:
-        ...
+    ) -> dict[str, object]: ...
+
 
 @dataclass
 class OllamaNativeLLMClient:
@@ -66,12 +65,14 @@ class OllamaNativeLLMClient:
         temperature: float = 0.0,
         top_p: float = 0.95,
         max_tokens: int = 512,
-        reasoning_effort: str = "none", 
+        reasoning_effort: str = "none",
         module: str = "unknown",
         phase: str = "agent",
     ) -> str:
         url = f"{self.base_url}/api/chat"
-        print(f"LLMClient Configs: model={self.model}, num_ctx={self.num_ctx}, temperature={temperature}, top_p={top_p}, max_tokens={max_tokens}, reasoning_effort={reasoning_effort}")
+        print(
+            f"LLMClient Configs: model={self.model}, num_ctx={self.num_ctx}, temperature={temperature}, top_p={top_p}, max_tokens={max_tokens}, reasoning_effort={reasoning_effort}"
+        )
         payload = {
             "model": self.model,
             "stream": False,
@@ -93,7 +94,7 @@ class OllamaNativeLLMClient:
                 "num_predict": max_tokens,
             },
         }
-        
+
         start_time = time.perf_counter()
         content = ""
 
@@ -110,26 +111,16 @@ class OllamaNativeLLMClient:
 
             message = data.get("message", {})
             content = message.get("content", "")
-            
+
             print(f"LLMClient: Ollama response: {message}")
 
-            prompt_tokens = data.get(
-                "prompt_eval_count"
-            )
-            completion_tokens = data.get(
-                "eval_count"
-            )
+            prompt_tokens = data.get("prompt_eval_count")
+            completion_tokens = data.get("eval_count")
 
             total_tokens = None
 
-            if (
-                isinstance(prompt_tokens, int)
-                and isinstance(completion_tokens, int)
-            ):
-                total_tokens = (
-                    prompt_tokens
-                    + completion_tokens
-                )
+            if isinstance(prompt_tokens, int) and isinstance(completion_tokens, int):
+                total_tokens = prompt_tokens + completion_tokens
 
         except Exception as exc:
             self.telemetry.add(
@@ -137,17 +128,12 @@ class OllamaNativeLLMClient:
                 phase=phase,
                 client="ollama_native",
                 model=self.model,
-                duration_seconds=(
-                    time.perf_counter() - start_time
-                ),
+                duration_seconds=(time.perf_counter() - start_time),
                 temperature=temperature,
                 top_p=top_p,
                 max_tokens=max_tokens,
                 reasoning_effort=reasoning_effort,
-                prompt_chars=(
-                    len(system_prompt)
-                    + len(user_prompt)
-                ),
+                prompt_chars=(len(system_prompt) + len(user_prompt)),
                 response_chars=len(content),
                 success=False,
                 error=str(exc),
@@ -159,33 +145,21 @@ class OllamaNativeLLMClient:
             phase=phase,
             client="ollama_native",
             model=self.model,
-            duration_seconds=(
-                time.perf_counter() - start_time
-            ),
+            duration_seconds=(time.perf_counter() - start_time),
             temperature=temperature,
             top_p=top_p,
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,
-            prompt_chars=(
-                len(system_prompt)
-                + len(user_prompt)
-            ),
+            prompt_chars=(len(system_prompt) + len(user_prompt)),
             response_chars=len(content),
-            prompt_tokens=(
-                prompt_tokens
-                if isinstance(prompt_tokens, int)
-                else None
-            ),
+            prompt_tokens=(prompt_tokens if isinstance(prompt_tokens, int) else None),
             completion_tokens=(
-                completion_tokens
-                if isinstance(completion_tokens, int)
-                else None
+                completion_tokens if isinstance(completion_tokens, int) else None
             ),
             total_tokens=total_tokens,
         )
 
         return content.strip()
-
 
     def public_config(
         self,
@@ -197,7 +171,7 @@ class OllamaNativeLLMClient:
             "num_ctx": self.num_ctx,
             "timeout_seconds": self.timeout,
         }
-        
+
 
 @dataclass
 class OpenAICompatibleLLMClient:
@@ -245,10 +219,7 @@ class OpenAICompatibleLLMClient:
         module: str = "unknown",
         phase: str = "agent",
     ) -> str:
-        openai.api_base = (
-            self.base_url.rstrip("/")
-            + "/v1"
-        )
+        openai.api_base = self.base_url.rstrip("/") + "/v1"
         openai.api_key = self.api_key
 
         print(
@@ -264,30 +235,26 @@ class OpenAICompatibleLLMClient:
         content = ""
 
         try:
-            response = (
-                openai.ChatCompletion.create(
-                    model=self.model,
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": system_prompt,
-                        },
-                        {
-                            "role": "user",
-                            "content": user_prompt,
-                        },
-                    ],
-                    temperature=temperature,
-                    top_p=top_p,
-                    max_tokens=max_tokens,
-                    reasoning_effort=reasoning_effort,
-                    request_timeout=self.timeout,
-                )
+            response = openai.ChatCompletion.create(
+                model=self.model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": system_prompt,
+                    },
+                    {
+                        "role": "user",
+                        "content": user_prompt,
+                    },
+                ],
+                temperature=temperature,
+                top_p=top_p,
+                max_tokens=max_tokens,
+                reasoning_effort=reasoning_effort,
+                request_timeout=self.timeout,
             )
 
-            message = response[
-                "choices"
-            ][0]["message"]
+            message = response["choices"][0]["message"]
 
             content = (
                 message.get(
@@ -298,8 +265,7 @@ class OpenAICompatibleLLMClient:
             )
 
             print(
-                "LLMClient: "
-                "OpenAI-compatible response:",
+                "LLMClient: " "OpenAI-compatible response:",
                 message,
             )
 
@@ -308,17 +274,11 @@ class OpenAICompatibleLLMClient:
                 {},
             )
 
-            prompt_tokens = usage.get(
-                "prompt_tokens"
-            )
+            prompt_tokens = usage.get("prompt_tokens")
 
-            completion_tokens = usage.get(
-                "completion_tokens"
-            )
+            completion_tokens = usage.get("completion_tokens")
 
-            total_tokens = usage.get(
-                "total_tokens"
-            )
+            total_tokens = usage.get("total_tokens")
 
         except Exception as exc:
             self.telemetry.add(
@@ -326,20 +286,12 @@ class OpenAICompatibleLLMClient:
                 phase=phase,
                 client="openai_compatible",
                 model=self.model,
-                duration_seconds=(
-                    time.perf_counter()
-                    - start_time
-                ),
+                duration_seconds=(time.perf_counter() - start_time),
                 temperature=temperature,
                 top_p=top_p,
                 max_tokens=max_tokens,
-                reasoning_effort=(
-                    reasoning_effort
-                ),
-                prompt_chars=(
-                    len(system_prompt)
-                    + len(user_prompt)
-                ),
+                reasoning_effort=(reasoning_effort),
+                prompt_chars=(len(system_prompt) + len(user_prompt)),
                 response_chars=len(content),
                 success=False,
                 error=str(exc),
@@ -352,20 +304,12 @@ class OpenAICompatibleLLMClient:
             phase=phase,
             client="openai_compatible",
             model=self.model,
-            duration_seconds=(
-                time.perf_counter()
-                - start_time
-            ),
+            duration_seconds=(time.perf_counter() - start_time),
             temperature=temperature,
             top_p=top_p,
             max_tokens=max_tokens,
-            reasoning_effort=(
-                reasoning_effort
-            ),
-            prompt_chars=(
-                len(system_prompt)
-                + len(user_prompt)
-            ),
+            reasoning_effort=(reasoning_effort),
+            prompt_chars=(len(system_prompt) + len(user_prompt)),
             response_chars=len(content),
             prompt_tokens=(
                 prompt_tokens
@@ -404,11 +348,8 @@ class OpenAICompatibleLLMClient:
             "base_url": self.base_url,
             "num_ctx": None,
             "timeout_seconds": self.timeout,
-            "api_key_configured": bool(
-                self.api_key
-            ),
+            "api_key_configured": bool(self.api_key),
         }
-
 
 
 @dataclass

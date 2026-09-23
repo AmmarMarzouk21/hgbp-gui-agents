@@ -14,7 +14,6 @@ from hgbp_agent.modules.planning.task_plan import (
     TaskPlan,
 )
 
-
 IMPORTANT_ELEMENT_ROLES = {
     "rootwebarea",
     "heading",
@@ -55,9 +54,7 @@ class LLMPlanner:
     The plan guides exploration but does not define task completion.
     """
 
-    llm_client: LLMClientProtocol = field(
-        default_factory=OllamaNativeLLMClient
-    )
+    llm_client: LLMClientProtocol = field(default_factory=OllamaNativeLLMClient)
     max_steps: int = 4
     temperature: float = 0.0
     top_p: float = 0.95
@@ -131,24 +128,20 @@ class LLMPlanner:
             "You are the high-level planner of a GUI agent. "
             "Create the smallest useful set of intermediate outcomes needed "
             "to satisfy the exact original user task. "
-
             "The supplied website context contains selected important visible "
             "elements from the current page. It is partial and may include "
             "elements unrelated to the task. Use it to understand the website "
             "and possible directions, but do not create a plan step merely "
             "because an element is visible. The task may require navigating "
             "beyond the current screen. "
-
             "First determine what direct evidence or visible outcome would "
             "satisfy the task. Prefer direct evidence and direct task outcomes "
             "over indirect signals, proxies, statistics, popularity, inferred "
             "behavior, or speculative analysis. "
-
             "When the website context supports a relevant direction, you may "
             "refer to it at a high level. When the route is uncertain, describe "
             "what information or outcome must be found rather than inventing "
             "an exact route. "
-
             "Do not output browser actions, click/type/scroll commands, "
             "element IDs, or a final-answer step. "
             "Return JSON only."
@@ -165,8 +158,7 @@ class LLMPlanner:
             initial_url=initial_url,
         )
 
-        return textwrap.dedent(
-            f"""
+        return textwrap.dedent(f"""
             Original task:
             {task_instruction}
 
@@ -174,8 +166,7 @@ class LLMPlanner:
             {context_block}
 
             {PLANNER_PROMPT.format(MAX_STEPS=self.max_steps)}
-            """
-        ).strip()
+            """).strip()
 
     def _build_website_context(
         self,
@@ -185,30 +176,18 @@ class LLMPlanner:
         parts: list[str] = []
 
         if initial_url:
-            parts.append(
-                f"Initial URL:\n{initial_url}"
-            )
+            parts.append(f"Initial URL:\n{initial_url}")
 
         if initial_observation:
-            important_elements = (
-                self._extract_important_elements(
-                    initial_observation
-                )
-            )
+            important_elements = self._extract_important_elements(initial_observation)
 
             if important_elements:
                 parts.append(
                     "Important visible elements:\n"
-                    + "\n".join(
-                        f"- {element}"
-                        for element in important_elements
-                    )
+                    + "\n".join(f"- {element}" for element in important_elements)
                 )
             else:
-                parts.append(
-                    "Important visible elements:\n"
-                    "None extracted."
-                )
+                parts.append("Important visible elements:\n" "None extracted.")
 
         if not parts:
             return "No website context provided."
@@ -231,9 +210,7 @@ class LLMPlanner:
             line = raw_line.strip()
 
             match = re.match(
-                r"\[\d+\]\s+"
-                r"([A-Za-z][A-Za-z0-9]*)\s*"
-                r"(.*)",
+                r"\[\d+\]\s+" r"([A-Za-z][A-Za-z0-9]*)\s*" r"(.*)",
                 line,
             )
 
@@ -243,15 +220,10 @@ class LLMPlanner:
             role = match.group(1)
             remainder = match.group(2).strip()
 
-            if (
-                role.casefold()
-                not in IMPORTANT_ELEMENT_ROLES
-            ):
+            if role.casefold() not in IMPORTANT_ELEMENT_ROLES:
                 continue
 
-            name = self._extract_accessible_name(
-                remainder
-            )
+            name = self._extract_accessible_name(remainder)
 
             if not name:
                 continue
@@ -265,10 +237,7 @@ class LLMPlanner:
             seen.add(normalized)
             elements.append(item)
 
-            if (
-                len(elements)
-                >= self.max_context_elements
-            ):
+            if len(elements) >= self.max_context_elements:
                 break
 
         return elements
@@ -280,10 +249,7 @@ class LLMPlanner:
         """
         Extract the quoted accessible name from an observation line.
         """
-        if (
-            not remainder
-            or remainder[0] not in {"'", '"'}
-        ):
+        if not remainder or remainder[0] not in {"'", '"'}:
             return ""
 
         quote = remainder[0]
@@ -312,8 +278,7 @@ class LLMPlanner:
 
         if not isinstance(raw_substeps, list):
             raise ValueError(
-                "Planner response missing list field "
-                f"'substeps': {response}"
+                "Planner response missing list field " f"'substeps': {response}"
             )
 
         substeps: list[str] = []
@@ -332,9 +297,7 @@ class LLMPlanner:
             if not item:
                 continue
 
-            item = item[
-                : self.max_step_chars
-            ].rstrip()
+            item = item[: self.max_step_chars].rstrip()
 
             normalized = item.casefold()
 
@@ -362,20 +325,12 @@ class LLMPlanner:
             )
 
             if not match:
-                raise ValueError(
-                    "Could not parse planner JSON "
-                    f"response: {text}"
-                )
+                raise ValueError("Could not parse planner JSON " f"response: {text}")
 
-            parsed = json.loads(
-                match.group(0)
-            )
+            parsed = json.loads(match.group(0))
 
         if not isinstance(parsed, dict):
-            raise ValueError(
-                "Planner JSON response must be "
-                f"an object: {text}"
-            )
+            raise ValueError("Planner JSON response must be " f"an object: {text}")
 
         return parsed
 

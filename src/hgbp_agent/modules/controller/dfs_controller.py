@@ -1,31 +1,39 @@
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Protocol
 
+from hgbp_agent.modules.actions.action_generator_context import ActionGenerationContext
+from hgbp_agent.modules.actions.actions_errors import (
+    ActionRebindingError,
+)
+from hgbp_agent.modules.actions.actions_generator import (
+    ActionGeneratorProtocol,
+    LLMActionGenerator,
+)
 from hgbp_agent.modules.actions.gui_action import GUIAction
 from hgbp_agent.modules.actions.semantic_action_rebinder import (
     canonical_element_role,
     normalize_element_text,
     rebind_action,
 )
+from hgbp_agent.modules.completion.completion_context import CompletionContext
+from hgbp_agent.modules.completion.completion_detector import (
+    CompletionDetectorProtocol,
+    CompletionResult,
+    LLMCompletionDetector,
+)
+from hgbp_agent.modules.memory.failure_memory import FailureMemory
+from hgbp_agent.modules.memory.state_memory import StateMemory
 from hgbp_agent.modules.state.gui_state import (
     GUIState,
 )
-from hgbp_agent.modules.actions.actions_errors import (
-    ActionRebindingError,
-)
-from hgbp_agent.modules.memory.state_memory import StateMemory
-from hgbp_agent.modules.memory.failure_memory import FailureMemory
-from hgbp_agent.modules.completion.completion_context import CompletionContext
-from hgbp_agent.modules.completion.completion_detector import CompletionResult, LLMCompletionDetector, CompletionDetectorProtocol
-from hgbp_agent.modules.actions.actions_generator import ActionGeneratorProtocol, LLMActionGenerator
-from hgbp_agent.modules.actions.action_generator_context import ActionGenerationContext
+
 
 class DFSDecisionType(str, Enum):
     DONE_SUCCESS = "done_success"
     DONE_FAILURE = "done_failure"
     EXPLORE = "explore"
     BACKTRACK = "backtrack"
+
 
 @dataclass(frozen=True)
 class DFSDecision:
@@ -55,7 +63,7 @@ class DFSDecision:
     action: GUIAction | None = None
     target_state: GUIState | None = None
     final_answer: str | None = None
-        
+
     @property
     def is_done(self) -> bool:
         return self.decision_type in {
@@ -101,25 +109,23 @@ class OnlineDFSController:
     action_generator: ActionGeneratorProtocol = field(
         default_factory=LLMActionGenerator
     )
-    
-    bound_state_by_id: dict[str, GUIState] = field(
-        default_factory=dict
-    )
+
+    bound_state_by_id: dict[str, GUIState] = field(default_factory=dict)
 
     result: dict[tuple[str, GUIAction], str] = field(default_factory=dict)
     untried: dict[str, list[GUIAction]] = field(default_factory=dict)
     unbacktracked: dict[str, list[str]] = field(default_factory=dict)
-    
+
     state_memory: StateMemory = field(default_factory=StateMemory)
 
     previous_state_id: str | None = None
     previous_action: GUIAction | None = None
-    
+
     failure_memory: FailureMemory = field(default_factory=FailureMemory)
 
     step_count: int = 0
     backtrack_count: int = 0
-    
+
     last_completion_result: CompletionResult | None = None
 
     def reset(self) -> None:
@@ -129,37 +135,41 @@ class OnlineDFSController:
         self.state_memory.reset()
         self.bound_state_by_id.clear()
 
-
         self.previous_state_id = None
         self.previous_action = None
-        
+
         self.failure_memory.reset()
 
         self.step_count = 0
         self.backtrack_count = 0
 
-    def next_decision(self, state: GUIState, 
-                      completion_context: CompletionContext,
-                      action_generator_context: ActionGenerationContext
-                      ) -> DFSDecision:
+    def next_decision(
+        self,
+        state: GUIState,
+        completion_context: CompletionContext,
+        action_generator_context: ActionGenerationContext,
+    ) -> DFSDecision:
         """
         Main controller call.
 
         The runner should call this once for each current observed GUIState.
         """
-        
-        self._refresh_saved_actions_for_current_layout(
-            state
-        )
 
-        
-        print("Controller: Current untried length:", len(self.untried.get(state.state_id, [])))
-        print("Controller: Current unbacktracked length:", len(self.unbacktracked.get(state.state_id, [])))
+        self._refresh_saved_actions_for_current_layout(state)
+
+        print(
+            "Controller: Current untried length:",
+            len(self.untried.get(state.state_id, [])),
+        )
+        print(
+            "Controller: Current unbacktracked length:",
+            len(self.unbacktracked.get(state.state_id, [])),
+        )
         print("Controller: Current known transitions:", len(self.result))
 
-        self.state_memory.add(state)        
+        self.state_memory.add(state)
         self._record_arrival(state)
-        
+
         print("Controller: Called completion detector...")
         completion_result = self.completion_detector.detect(completion_context)
         self.last_completion_result = completion_result
@@ -168,19 +178,21 @@ class OnlineDFSController:
         if completion_result.is_complete:
             return self._done_success(
                 state=state,
-                reason=(
-                    "goal state reached: "
-                    f"{completion_result.reason}"
-                ),
+                reason=("goal state reached: " f"{completion_result.reason}"),
                 final_answer=completion_result.final_answer,
             )
 
         if state.state_id not in self.untried:
             print("Controller: New state id: ", state.state_id)
             print("Controller: Calling action generator...")
-            available_actions = self.action_generator.get_available_actions(state, action_generator_context)
+            available_actions = self.action_generator.get_available_actions(
+                state, action_generator_context
+            )
             print("Controller: generated", len(available_actions), "filtered actions.")
-            print("Controller: Available actions:", [a.to_raw() for a in available_actions])
+            print(
+                "Controller: Available actions:",
+                [a.to_raw() for a in available_actions],
+            )
             self.untried[state.state_id] = self._prepare_untried_actions(
                 state_id=state.state_id,
                 actions=available_actions,
@@ -190,7 +202,9 @@ class OnlineDFSController:
 
         if self.untried[state.state_id]:
             print("Controller: Untried actions available for state id:", state.state_id)
-            print("Controller: Chosen action:", self.untried[state.state_id][0].to_raw())
+            print(
+                "Controller: Chosen action:", self.untried[state.state_id][0].to_raw()
+            )
             action = self.untried[state.state_id].pop(0)
 
             self._remember_pending_transition(
@@ -210,9 +224,14 @@ class OnlineDFSController:
         target_state = self._pop_backtrack_target(state.state_id)
 
         if target_state is not None:
-            print("Controller: Backtracking from state id:", state.state_id, "to target state id:", target_state.state_id)
+            print(
+                "Controller: Backtracking from state id:",
+                state.state_id,
+                "to target state id:",
+                target_state.state_id,
+            )
             self._record_backtrack_path(state, target_state, action_generator_context)
-            
+
             self._clear_pending_transition()
             self.backtrack_count += 1
 
@@ -223,31 +242,30 @@ class OnlineDFSController:
                 reason=f"state exhausted, backtrack to {target_state.state_id}",
             )
 
-
-        print("Controller: No untried actions and no backtracking targets for state id:", state.state_id)
+        print(
+            "Controller: No untried actions and no backtracking targets for state id:",
+            state.state_id,
+        )
         self.failure_memory.add_failed_path(
             source_state_id=state.state_id,
             target_state_id=None,
             path_actions=state.path_actions,
             failed_branch_actions=state.path_actions,
             failed_branch_descriptions=tuple(
-                record.as_text()
-                for record in action_generator_context.action_history
+                record.as_text() for record in action_generator_context.action_history
             ),
             reason="state exhausted and no backtracking target remains",
             step_count=self.step_count,
             backtrack_count=self.backtrack_count,
         )
-                
+
         return self._done_failure(
             state=state,
             reason="state exhausted and no backtracking target remains",
         )
 
-    def _record_backtrack_path(self, 
-                               state, 
-                               target_state,                       
-                               action_generator_context: ActionGenerationContext
+    def _record_backtrack_path(
+        self, state, target_state, action_generator_context: ActionGenerationContext
     ) -> None:
         print("Controller: Saving failed path...")
         # Find the path prefix shared by the current state and the state
@@ -264,16 +282,12 @@ class OnlineDFSController:
             common_prefix_length += 1
 
         # Only this suffix is being abandoned.
-        failed_branch_actions = state.path_actions[
-            common_prefix_length:
-        ]
+        failed_branch_actions = state.path_actions[common_prefix_length:]
 
         # The semantic action history is aligned with state.path_actions.
-        failed_branch_records = (
-            action_generator_context.action_history[
-                common_prefix_length:
-            ]
-        )
+        failed_branch_records = action_generator_context.action_history[
+            common_prefix_length:
+        ]
 
         self.failure_memory.add_failed_path(
             source_state_id=state.state_id,
@@ -281,8 +295,7 @@ class OnlineDFSController:
             path_actions=state.path_actions,
             failed_branch_actions=failed_branch_actions,
             failed_branch_descriptions=tuple(
-                record.as_text()
-                for record in failed_branch_records
+                record.as_text() for record in failed_branch_records
             ),
             reason="state exhausted",
             step_count=self.step_count,
@@ -319,8 +332,7 @@ class OnlineDFSController:
                 )
 
         self._clear_pending_transition()
-        
-        
+
     def _refresh_saved_actions_for_current_layout(
         self,
         state: GUIState,
@@ -333,14 +345,10 @@ class OnlineDFSController:
         canonical hashing representation. The real observation and its agent
         IDs may still have a different order.
         """
-        previous_state = self.bound_state_by_id.get(
-            state.state_id
-        )
+        previous_state = self.bound_state_by_id.get(state.state_id)
 
         if previous_state is None:
-            self.bound_state_by_id[
-                state.state_id
-            ] = state
+            self.bound_state_by_id[state.state_id] = state
             return
 
         if not self._element_layout_changed(
@@ -349,20 +357,15 @@ class OnlineDFSController:
         ):
             # Keep the latest browser-ID mapping even when agent layout
             # did not change.
-            self.bound_state_by_id[
-                state.state_id
-            ] = state
+            self.bound_state_by_id[state.state_id] = state
             return
 
         print(
-            "Controller: Same state ID reached with "
-            "different element ordering:",
+            "Controller: Same state ID reached with " "different element ordering:",
             state.state_id,
         )
 
-        saved_actions = self.untried.get(
-            state.state_id
-        )
+        saved_actions = self.untried.get(state.state_id)
 
         if saved_actions is not None:
             rebound_actions = self._rebind_actions(
@@ -371,9 +374,7 @@ class OnlineDFSController:
                 new_state=state,
             )
 
-            self.untried[
-                state.state_id
-            ] = rebound_actions
+            self.untried[state.state_id] = rebound_actions
 
             print(
                 "Controller: Rebound",
@@ -383,10 +384,7 @@ class OnlineDFSController:
                 "remaining actions.",
             )
 
-        self.bound_state_by_id[
-            state.state_id
-        ] = state
-
+        self.bound_state_by_id[state.state_id] = state
 
     def _element_layout_changed(
         self,
@@ -399,15 +397,9 @@ class OnlineDFSController:
         Browser IDs are intentionally ignored because the action binder already
         handles changes in browser IDs.
         """
-        return (
-            self._element_layout_signature(
-                old_state
-            )
-            != self._element_layout_signature(
-                new_state
-            )
-        )
-
+        return self._element_layout_signature(
+            old_state
+        ) != self._element_layout_signature(new_state)
 
     def _element_layout_signature(
         self,
@@ -419,31 +411,22 @@ class OnlineDFSController:
         A table-row reorder changes this sequence, while changing Chromium
         browser IDs does not.
         """
-        signature: list[
-            tuple[str, str]
-        ] = []
+        signature: list[tuple[str, str]] = []
 
         for element_id in state.element_ids:
-            element = state.elements.get(
-                element_id
-            )
+            element = state.elements.get(element_id)
 
             if element is None:
                 continue
 
             signature.append(
                 (
-                    canonical_element_role(
-                        element.role
-                    ),
-                    normalize_element_text(
-                        element.name
-                    ),
+                    canonical_element_role(element.role),
+                    normalize_element_text(element.name),
                 )
             )
 
         return tuple(signature)
-
 
     def _rebind_actions(
         self,
@@ -469,19 +452,13 @@ class OnlineDFSController:
                 )
                 continue
 
-
             if rebound_action.raw in seen_raw:
                 continue
 
-            rebound_actions.append(
-                rebound_action
-            )
-            seen_raw.add(
-                rebound_action.raw
-            )
+            rebound_actions.append(rebound_action)
+            seen_raw.add(rebound_action.raw)
 
         return rebound_actions
-
 
     def _prepare_untried_actions(
         self,
@@ -503,12 +480,19 @@ class OnlineDFSController:
                 continue
 
             if (state_id, gui_action) in self.result:
-                print("Controller: Skipping already executed action:", gui_action.to_raw())
+                print(
+                    "Controller: Skipping already executed action:", gui_action.to_raw()
+                )
                 continue
 
             prepared.append(gui_action)
             seen_raw_actions.add(gui_action.raw)
-        print("Controller: Prepared", len(prepared), "untried actions for state id:", state_id)
+        print(
+            "Controller: Prepared",
+            len(prepared),
+            "untried actions for state id:",
+            state_id,
+        )
         return prepared
 
     def _ensure_gui_action(self, action: GUIAction | str) -> GUIAction:
@@ -547,7 +531,6 @@ class OnlineDFSController:
 
         return None
 
-    
     def _remember_pending_transition(
         self,
         state_id: str,

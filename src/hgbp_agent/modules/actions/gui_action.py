@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import re
-from enum import IntEnum
 from dataclasses import dataclass
+from enum import IntEnum
 
 from browser_env.actions import Action, create_id_based_action
 
@@ -41,7 +41,8 @@ class ActionTypes(IntEnum):
 
     def __str__(self) -> str:
         return f"ACTION_TYPES.{self.name}"
-    
+
+
 @dataclass(frozen=True)
 class GUIAction:
     raw: str
@@ -55,7 +56,7 @@ class GUIAction:
     answer: str | None = None
 
     @classmethod
-    def from_raw(cls, raw: str) -> "GUIAction":
+    def from_raw(cls, raw: str) -> GUIAction:
         raw = cls._normalize_raw(raw)
 
         env_action = create_id_based_action(raw)

@@ -39,26 +39,25 @@ def install_webarena_local_judges(
 
         message += f"student answer: {pred}\n"
 
-        message += (
-            "Conclude the judgement by "
-            "correct/incorrect/partially correct."
+        message += "Conclude the judgement by " "correct/incorrect/partially correct."
+
+        response = (
+            llm_client.chat(
+                system_prompt="You are a helpful assistant",
+                user_prompt=message,
+                temperature=0.0,
+                top_p=1.0,
+                max_tokens=768,
+                reasoning_effort="none",
+                module="webarena_local_fuzzy_judge",
+                phase="evaluation",
+            )
+            .strip()
+            .lower()
         )
 
-        response = llm_client.chat(
-            system_prompt="You are a helpful assistant",
-            user_prompt=message,
-            temperature=0.0,
-            top_p=1.0,
-            max_tokens=768,
-            reasoning_effort="none",
-            module="webarena_local_fuzzy_judge",
-            phase="evaluation",
-        ).strip().lower()
-
         if not response:
-            raise RuntimeError(
-                "Local fuzzy judge returned an empty response."
-            )
+            raise RuntimeError("Local fuzzy judge returned an empty response.")
 
         print(
             "WebArena local fuzzy judge response:",
@@ -66,10 +65,7 @@ def install_webarena_local_judges(
         )
 
         # Exact WebArena grading logic.
-        if (
-            "partially correct" in response
-            or "incorrect" in response
-        ):
+        if "partially correct" in response or "incorrect" in response:
             return 0.0
 
         assert "correct" in response
@@ -86,14 +82,8 @@ def install_webarena_local_judges(
         message = ""
 
         message += f"task: {question}\n"
-        message += (
-            f"actual unachievable reason: "
-            f"{reference}\n"
-        )
-        message += (
-            f"reported unachievable reason: "
-            f"{pred}\n"
-        )
+        message += f"actual unachievable reason: " f"{reference}\n"
+        message += f"reported unachievable reason: " f"{pred}\n"
 
         message += (
             "The task described above is inherently "
@@ -111,21 +101,23 @@ def install_webarena_local_judges(
             "with 'different'."
         )
 
-        response = llm_client.chat(
-            system_prompt="You are a helpful assistant",
-            user_prompt=message,
-            temperature=0.0,
-            top_p=1.0,
-            max_tokens=768,
-            reasoning_effort="none",
-            module="webarena_unachievable_judge",
-            phase="evaluation",
-        ).strip().lower()
+        response = (
+            llm_client.chat(
+                system_prompt="You are a helpful assistant",
+                user_prompt=message,
+                temperature=0.0,
+                top_p=1.0,
+                max_tokens=768,
+                reasoning_effort="none",
+                module="webarena_unachievable_judge",
+                phase="evaluation",
+            )
+            .strip()
+            .lower()
+        )
 
         if not response:
-            raise RuntimeError(
-                "Local unachievable judge returned an empty response."
-            )
+            raise RuntimeError("Local unachievable judge returned an empty response.")
 
         print(
             "WebArena local unachievable judge response:",
@@ -139,10 +131,6 @@ def install_webarena_local_judges(
         assert "same" in response
         return 1.0
 
-    webarena_evaluators.llm_fuzzy_match = (
-        local_llm_fuzzy_match
-    )
+    webarena_evaluators.llm_fuzzy_match = local_llm_fuzzy_match
 
-    webarena_evaluators.llm_ua_match = (
-        local_llm_ua_match
-    )
+    webarena_evaluators.llm_ua_match = local_llm_ua_match

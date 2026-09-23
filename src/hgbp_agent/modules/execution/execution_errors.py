@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from hgbp_agent.modules.state.gui_state import GUIState
 
+
 class ReplayError(RuntimeError):
     """
     Raised when reset-and-replay backtracking cannot reconstruct

@@ -1,13 +1,12 @@
 from __future__ import annotations
-from dataclasses import dataclass, field
 
 import hashlib
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from hgbp_agent.modules.actions.gui_action import GUIAction
 from hgbp_agent.modules.state.gui_state import GUIElement, GUIState
-
 
 ROW_ROLE_NAMES = frozenset(
     {
@@ -17,13 +16,13 @@ ROW_ROLE_NAMES = frozenset(
     }
 )
 
+
 @dataclass
 class _CanonicalNode:
     source_role: str
     line: str
-    children: list["_CanonicalNode"] = field(
-        default_factory=list
-    )
+    children: list[_CanonicalNode] = field(default_factory=list)
+
 
 class StateObserver:
     """
@@ -46,44 +45,30 @@ class StateObserver:
         strip_focus_flags: bool = True,
     ):
         self.hash_size = hash_size
-        self.strip_element_ids_from_state_id = (
-            strip_element_ids_from_state_id
-        )
+        self.strip_element_ids_from_state_id = strip_element_ids_from_state_id
         self.strip_focus_flags = strip_focus_flags
 
     def to_state(
         self,
         observation: Any,
         info: dict[str, Any] | None = None,
-        path_actions: list[GUIAction]
-        | tuple[GUIAction, ...]
-        | None = None,
-        path_source_states: list[GUIState]
-        | tuple[GUIState, ...]
-        | None = None,
+        path_actions: list[GUIAction] | tuple[GUIAction, ...] | None = None,
+        path_source_states: list[GUIState] | tuple[GUIState, ...] | None = None,
     ) -> GUIState:
-        raw_observation_text = self._extract_observation_text(
-            observation
-        )
+        raw_observation_text = self._extract_observation_text(observation)
 
         (
             observation_text,
             browser_id_by_agent_id,
-        ) = self._replace_browser_ids_with_agent_ids(
-            raw_observation_text
-        )
+        ) = self._replace_browser_ids_with_agent_ids(raw_observation_text)
 
-        canonical_text = self._canonicalize_observation_text(
-            observation_text
-        )
+        canonical_text = self._canonicalize_observation_text(observation_text)
 
         url = self._extract_url(info)
         title = self._extract_title(observation_text)
 
         elements = self._parse_elements(observation_text)
-        element_ids = self._extract_element_ids(
-            observation_text
-        )
+        element_ids = self._extract_element_ids(observation_text)
 
         state_id = self._make_state_id(
             canonical_text=canonical_text,
@@ -91,18 +76,12 @@ class StateObserver:
         )
 
         path_actions_tuple = tuple(path_actions or ())
-        
-        path_source_states_tuple = tuple(
-            path_source_states or ()
-        )
 
-        if (
-            len(path_actions_tuple)
-            != len(path_source_states_tuple)
-        ):
+        path_source_states_tuple = tuple(path_source_states or ())
+
+        if len(path_actions_tuple) != len(path_source_states_tuple):
             raise ValueError(
-                "path_actions and path_source_states "
-                "must have the same length"
+                "path_actions and path_source_states " "must have the same length"
             )
 
         return GUIState(
@@ -127,9 +106,7 @@ class StateObserver:
         url: str | None,
     ) -> str:
         payload = f"url={url or ''}\n{canonical_text}"
-        digest = hashlib.sha256(
-            payload.encode("utf-8")
-        ).hexdigest()
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         return digest[: self.hash_size]
 
     def _extract_observation_text(
@@ -182,35 +159,24 @@ class StateObserver:
         cell relationships, menu states, selected tabs, values, and other
         properties still do.
         """
-        top_level_items: list[
-            str | _CanonicalNode
-        ] = []
+        top_level_items: list[str | _CanonicalNode] = []
 
-        stack: list[
-            tuple[int, _CanonicalNode]
-        ] = []
+        stack: list[tuple[int, _CanonicalNode]] = []
 
         for raw_line in text.splitlines():
             if not raw_line.strip():
                 continue
 
             element_match = re.match(
-                r"^(\s*)\[(\d+)\]\s+"
-                r"([A-Za-z0-9_]+)\s*(.*)$",
+                r"^(\s*)\[(\d+)\]\s+" r"([A-Za-z0-9_]+)\s*(.*)$",
                 raw_line,
             )
 
             if element_match is None:
-                canonical_line = (
-                    self._canonicalize_non_element_line(
-                        raw_line
-                    )
-                )
+                canonical_line = self._canonicalize_non_element_line(raw_line)
 
                 if canonical_line:
-                    top_level_items.append(
-                        canonical_line
-                    )
+                    top_level_items.append(canonical_line)
 
                 continue
 
@@ -221,35 +187,26 @@ class StateObserver:
                 rest,
             ) = element_match.groups()
 
-            canonical_line = (
-                self._canonicalize_element_line(
-                    source_role=source_role,
-                    rest=rest,
-                )
+            canonical_line = self._canonicalize_element_line(
+                source_role=source_role,
+                rest=rest,
             )
 
             if canonical_line is None:
                 continue
 
-            depth = len(
-                indentation.expandtabs(4)
-            )
+            depth = len(indentation.expandtabs(4))
 
             node = _CanonicalNode(
                 source_role=source_role.casefold(),
                 line=canonical_line,
             )
 
-            while (
-                stack
-                and stack[-1][0] >= depth
-            ):
+            while stack and stack[-1][0] >= depth:
                 stack.pop()
 
             if stack:
-                stack[-1][1].children.append(
-                    node
-                )
+                stack[-1][1].children.append(node)
             else:
                 top_level_items.append(node)
 
@@ -262,18 +219,12 @@ class StateObserver:
                 canonical_lines.append(item)
                 continue
 
-            self._sort_data_rows_recursively(
-                item
-            )
+            self._sort_data_rows_recursively(item)
 
-            canonical_lines.extend(
-                self._serialize_canonical_node(
-                    item
-                )
-            )
+            canonical_lines.extend(self._serialize_canonical_node(item))
 
         return "\n".join(canonical_lines)
-    
+
     def _canonicalize_non_element_line(
         self,
         raw_line: str,
@@ -286,8 +237,7 @@ class StateObserver:
 
         # Ignore changing tab indices.
         line = re.sub(
-            r"^Tab\s+(?:\d+|\{idx\})"
-            r"(\s+\(current\))?:",
+            r"^Tab\s+(?:\d+|\{idx\})" r"(\s+\(current\))?:",
             r"Tab\1:",
             line,
             flags=re.IGNORECASE,
@@ -314,18 +264,15 @@ class StateObserver:
             line,
         ).strip()
 
-
     def _canonicalize_element_line(
         self,
         source_role: str,
         rest: str,
     ) -> str | None:
-        role = self._canonical_role(
-            source_role
-        )
+        role = self._canonical_role(source_role)
 
         cleaned_rest = rest.strip()
-        
+
         cleaned_rest = re.sub(
             r"'notice-[A-Za-z0-9]+'",
             "'notice-<dynamic>'",
@@ -360,23 +307,17 @@ class StateObserver:
             cleaned_rest,
         ).strip()
 
-        line = (
-            f"{role} {cleaned_rest}"
-            if cleaned_rest
-            else role
-        )
+        line = f"{role} {cleaned_rest}" if cleaned_rest else role
 
         # Remove only standalone loading nodes.
         if re.fullmatch(
-            r"(?:statictext|generic|status|alert)?"
-            r"\s*'?Loading(?:\.\.\.)?'?",
+            r"(?:statictext|generic|status|alert)?" r"\s*'?Loading(?:\.\.\.)?'?",
             line,
             flags=re.IGNORECASE,
         ):
             return None
 
         return line
-
 
     @staticmethod
     def _canonical_role(
@@ -389,7 +330,6 @@ class StateObserver:
             "row": "tablerow",
             "tablerow": "tablerow",
             "layouttablerow": "tablerow",
-
             # Cell-role variations
             "cell": "tablecell",
             "gridcell": "tablecell",
@@ -403,7 +343,6 @@ class StateObserver:
             normalized_role,
         )
 
-
     def _sort_data_rows_recursively(
         self,
         node: _CanonicalNode,
@@ -415,21 +354,15 @@ class StateObserver:
         rowgroup/generic/grid wrappers.
         """
         for child in node.children:
-            self._sort_data_rows_recursively(
-                child
-            )
+            self._sort_data_rows_recursively(child)
 
         data_row_positions: list[int] = []
 
-        for index, child in enumerate(
-            node.children
-        ):
+        for index, child in enumerate(node.children):
             if not self._is_row_node(child):
                 continue
 
-            if self._is_table_header_row(
-                child
-            ):
+            if self._is_table_header_row(child):
                 continue
 
             data_row_positions.append(index)
@@ -438,15 +371,8 @@ class StateObserver:
             return
 
         sorted_rows = sorted(
-            (
-                node.children[index]
-                for index in data_row_positions
-            ),
-            key=lambda row: (
-                self._canonical_node_signature(
-                    row
-                ).casefold()
-            ),
+            (node.children[index] for index in data_row_positions),
+            key=lambda row: (self._canonical_node_signature(row).casefold()),
         )
 
         for index, sorted_row in zip(
@@ -455,16 +381,11 @@ class StateObserver:
         ):
             node.children[index] = sorted_row
 
-
     @staticmethod
     def _is_row_node(
         node: _CanonicalNode,
     ) -> bool:
-        return (
-            node.source_role.casefold()
-            in ROW_ROLE_NAMES
-        )
-
+        return node.source_role.casefold() in ROW_ROLE_NAMES
 
     def _is_table_header_row(
         self,
@@ -476,39 +397,23 @@ class StateObserver:
         rowheader is not used here because a normal data row may legitimately
         use its first cell as a rowheader.
         """
-        if (
-            node.source_role.casefold()
-            == "columnheader"
-        ):
+        if node.source_role.casefold() == "columnheader":
             return True
 
-        return any(
-            self._is_table_header_row(
-                child
-            )
-            for child in node.children
-        )
-
+        return any(self._is_table_header_row(child) for child in node.children)
 
     def _canonical_node_signature(
         self,
         node: _CanonicalNode,
     ) -> str:
-        return "\n".join(
-            self._serialize_canonical_node(
-                node
-            )
-        )
-
+        return "\n".join(self._serialize_canonical_node(node))
 
     def _serialize_canonical_node(
         self,
         node: _CanonicalNode,
         depth: int = 0,
     ) -> list[str]:
-        lines = [
-            f"{'  ' * depth}{node.line}"
-        ]
+        lines = [f"{'  ' * depth}{node.line}"]
 
         for child in node.children:
             lines.extend(
@@ -535,8 +440,7 @@ class StateObserver:
         observation_text: str,
     ) -> str | None:
         tab_match = re.search(
-            r"Tab\s+(?:\d+|\{idx\})"
-            r"\s+\(current\):\s*(.+)",
+            r"Tab\s+(?:\d+|\{idx\})" r"\s+\(current\):\s*(.+)",
             observation_text,
         )
 
@@ -589,8 +493,7 @@ class StateObserver:
 
         for line in observation_text.splitlines():
             match = re.match(
-                r"^(\s*)\[(\d+)\]\s+"
-                r"([A-Za-z0-9_]+)\s*(.*)$",
+                r"^(\s*)\[(\d+)\]\s+" r"([A-Za-z0-9_]+)\s*(.*)$",
                 line,
             )
 
@@ -611,11 +514,7 @@ class StateObserver:
             while stack and stack[-1][0] >= depth:
                 stack.pop()
 
-            parent_id = (
-                stack[-1][1]
-                if stack
-                else None
-            )
+            parent_id = stack[-1][1] if stack else None
 
             element = GUIElement(
                 element_id=element_id,
@@ -637,9 +536,7 @@ class StateObserver:
             stack.append((depth, element_id))
 
         for element_id, child_ids in children.items():
-            elements[element_id].children_ids = tuple(
-                child_ids
-            )
+            elements[element_id].children_ids = tuple(child_ids)
 
         return elements
 
@@ -685,13 +582,9 @@ class StateObserver:
             agent_id = next_agent_id
             next_agent_id += 1
 
-            browser_id_by_agent_id[
-                agent_id
-            ] = browser_id
+            browser_id_by_agent_id[agent_id] = browser_id
 
-            normalized_lines.append(
-                f"{indent}[{agent_id}]{remainder}"
-            )
+            normalized_lines.append(f"{indent}[{agent_id}]{remainder}")
 
         return (
             "\n".join(normalized_lines),

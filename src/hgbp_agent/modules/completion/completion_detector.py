@@ -5,12 +5,9 @@ import re
 import textwrap
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
-from hgbp_agent.utils.helper_functions import format_current_url
 
-from hgbp_agent.llm.llm_client import (
-    LLMClientProtocol,
-    OllamaNativeLLMClient
-)
+from hgbp_agent.llm.llm_client import LLMClientProtocol, OllamaNativeLLMClient
+from hgbp_agent.utils.helper_functions import format_current_url
 
 if TYPE_CHECKING:
     from hgbp_agent.modules.completion.completion_context import (
@@ -38,8 +35,7 @@ class CompletionDetectorProtocol(Protocol):
     def detect(
         self,
         context: CompletionContext,
-    ) -> CompletionResult:
-        ...
+    ) -> CompletionResult: ...
 
 
 @dataclass
@@ -58,11 +54,7 @@ class MockCompletionDetector:
             is_complete=self.always_complete,
             completion_confidence=1.0,
             reason="mock completion detector",
-            final_answer=(
-                "The task is complete."
-                if self.always_complete
-                else None
-            ),
+            final_answer=("The task is complete." if self.always_complete else None),
         )
 
 
@@ -76,9 +68,7 @@ class LLMCompletionDetector:
     context and must not redefine task success.
     """
 
-    llm_client: LLMClientProtocol = field(
-        default_factory=OllamaNativeLLMClient
-    )
+    llm_client: LLMClientProtocol = field(default_factory=OllamaNativeLLMClient)
     temperature: float = 0.0
     top_p: float = 0.95
     max_tokens: int = 12500
@@ -128,12 +118,9 @@ class LLMCompletionDetector:
             context.current_state.observation_text,
             self.max_current_observation_chars,
         )
-        previous_observation = self._previous_distinct_observation(
-            context
-        )
-        
-        full_prompt = textwrap.dedent(
-            f"""
+        previous_observation = self._previous_distinct_observation(context)
+
+        full_prompt = textwrap.dedent(f"""
             Original Main task:
             {context.task_instruction}
             
@@ -158,8 +145,7 @@ class LLMCompletionDetector:
             {current_observation}
 
             {COMPLETION_DETECTOR_PROMPT}
-            """
-        ).strip()
+            """).strip()
 
         # print("--- Completion Detector User Prompt ---")
         # print(full_prompt)
@@ -173,9 +159,7 @@ class LLMCompletionDetector:
     ) -> str:
         current = context.current_state.observation_text.strip()
 
-        for observation in reversed(
-            context.observation_history
-        ):
+        for observation in reversed(context.observation_history):
             candidate = observation.strip()
 
             if not candidate or candidate == current:
@@ -217,19 +201,12 @@ class LLMCompletionDetector:
 
         if not isinstance(raw_is_complete, bool):
             raise ValueError(
-                "Completion response field 'is_complete' "
-                "must be a JSON boolean."
+                "Completion response field 'is_complete' " "must be a JSON boolean."
             )
 
-        confidence = self._parse_confidence(
-            data.get("completion_confidence", 0.0)
-        )
-        reason = self._clean_string(
-            data.get("reason")
-        )
-        raw_final_answer = self._clean_string(
-            data.get("final_answer")
-        )
+        confidence = self._parse_confidence(data.get("completion_confidence", 0.0))
+        reason = self._clean_string(data.get("reason"))
+        raw_final_answer = self._clean_string(data.get("final_answer"))
 
         if not raw_is_complete:
             return CompletionResult(
@@ -261,9 +238,7 @@ class LLMCompletionDetector:
             is_complete=True,
             completion_confidence=confidence,
             reason=(
-                reason
-                or "The observed GUI evidence satisfies the "
-                "original task."
+                reason or "The observed GUI evidence satisfies the " "original task."
             ),
             final_answer=raw_final_answer,
         )
@@ -284,18 +259,12 @@ class LLMCompletionDetector:
             )
 
             if not match:
-                raise ValueError(
-                    "Could not parse completion JSON response: "
-                    f"{text}"
-                )
+                raise ValueError("Could not parse completion JSON response: " f"{text}")
 
             parsed = json.loads(match.group(0))
 
         if not isinstance(parsed, dict):
-            raise ValueError(
-                "Completion response must be a JSON object: "
-                f"{text}"
-            )
+            raise ValueError("Completion response must be a JSON object: " f"{text}")
 
         return parsed
 

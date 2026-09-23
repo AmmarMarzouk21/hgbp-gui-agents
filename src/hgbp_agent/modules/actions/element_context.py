@@ -42,25 +42,17 @@ def action_context_keywords(
     if target:
         target_key = target.casefold()
 
-        keywords = [
-            keyword
-            for keyword in keywords
-            if keyword.casefold() != target_key
-        ]
+        keywords = [keyword for keyword in keywords if keyword.casefold() != target_key]
 
     # Page title is already global context and should not be used
     # to distinguish elements on the same page.
-    page_title = clean_context_keyword(
-        state.title or ""
-    )
+    page_title = clean_context_keyword(state.title or "")
 
     if page_title:
         page_title_key = page_title.casefold()
 
         keywords = [
-            keyword
-            for keyword in keywords
-            if keyword.casefold() != page_title_key
+            keyword for keyword in keywords if keyword.casefold() != page_title_key
         ]
 
     return keywords[:max_keywords]
@@ -105,23 +97,16 @@ def context_keywords(
         ]
 
     # Reserve space for the target itself.
-    keyword_limit_before_target = (
-        max_keywords - 1
-        if target_label
-        else max_keywords
-    )
+    keyword_limit_before_target = max_keywords - 1 if target_label else max_keywords
 
-    keywords = deduplicate_keywords(
-        surrounding + structured
-    )[:keyword_limit_before_target]
+    keywords = deduplicate_keywords(surrounding + structured)[
+        :keyword_limit_before_target
+    ]
 
     if target_label:
         target_key = target_label.casefold()
 
-        if all(
-            keyword.casefold() != target_key
-            for keyword in keywords
-        ):
+        if all(keyword.casefold() != target_key for keyword in keywords):
             keywords.append(target_label)
 
     if not keywords:
@@ -130,6 +115,7 @@ def context_keywords(
         keywords.append(element.role.lower())
 
     return keywords[:max_keywords]
+
 
 def surrounding_context_keywords(
     element: GUIElement,
@@ -169,40 +155,32 @@ def surrounding_context_keywords(
 
         ancestor_label = own_context_text(ancestor)
 
-        if (
-            ancestor_label
-            and ancestor.role.lower()
-            in {
-                "heading",
-                "region",
-                "navigation",
-                "tab",
-                "tabpanel",
-                "dialog",
-                "form",
-                "group",
-                "fieldset",
-                "menuitem",
-                "treeitem",
-            }
-        ):
+        if ancestor_label and ancestor.role.lower() in {
+            "heading",
+            "region",
+            "navigation",
+            "tab",
+            "tabpanel",
+            "dialog",
+            "form",
+            "group",
+            "fieldset",
+            "menuitem",
+            "treeitem",
+        }:
             keywords.append(ancestor_label)
 
     # Inputs sometimes have a separate label immediately before them.
-    if (
-        not own_context_text(element)
-        and element.role.lower()
-        in {
-            "textbox",
-            "searchbox",
-            "combobox",
-            "spinbutton",
-            "checkbox",
-            "radio",
-            "switch",
-            "slider",
-        }
-    ):
+    if not own_context_text(element) and element.role.lower() in {
+        "textbox",
+        "searchbox",
+        "combobox",
+        "spinbutton",
+        "checkbox",
+        "radio",
+        "switch",
+        "slider",
+    }:
         direct_label = preceding_context_label(
             element,
             state,
@@ -212,6 +190,7 @@ def surrounding_context_keywords(
             keywords.append(direct_label)
 
     return deduplicate_keywords(keywords)
+
 
 def structured_context_keywords(
     element: GUIElement,
@@ -283,10 +262,7 @@ def structured_context_keywords(
             )
 
             if header_cells:
-                headers = [
-                    element_text(cell, state)
-                    for cell in header_cells
-                ]
+                headers = [element_text(cell, state) for cell in header_cells]
                 break
 
     keywords: list[str] = []
@@ -309,11 +285,7 @@ def structured_context_keywords(
         if not value:
             continue
 
-        header = (
-            headers[index]
-            if index < len(headers)
-            else ""
-        )
+        header = headers[index] if index < len(headers) else ""
 
         keyword = (
             f"{header}: {value}"
@@ -326,14 +298,11 @@ def structured_context_keywords(
         if cleaned:
             keywords.append(cleaned)
 
-        if len(
-            deduplicate_keywords(keywords)
-        ) >= max_items:
+        if len(deduplicate_keywords(keywords)) >= max_items:
             break
 
-    return deduplicate_keywords(
-        keywords
-    )[:max_items]
+    return deduplicate_keywords(keywords)[:max_items]
+
 
 def preceding_context_label(
     element: GUIElement,
@@ -366,9 +335,7 @@ def preceding_context_label(
 
     # Check only a few nearby siblings to avoid pulling unrelated text
     # from distant parts of the page.
-    for sibling_id in reversed(
-        siblings[max(0, index - 3):index]
-    ):
+    for sibling_id in reversed(siblings[max(0, index - 3) : index]):
         sibling = state.elements.get(sibling_id)
 
         if sibling is None:
@@ -386,6 +353,7 @@ def preceding_context_label(
             return label
 
     return None
+
 
 def element_text(
     element: GUIElement,
@@ -408,21 +376,19 @@ def element_text(
         state,
         max_items=12,
     ):
-        descendant_text = own_context_text(
-            descendant
-        )
+        descendant_text = own_context_text(descendant)
 
         if descendant_text:
             return descendant_text
 
     return ""
 
+
 def own_context_text(
     element: GUIElement,
 ) -> str:
-    return clean_context_keyword(
-        element.name
-    ) or ""
+    return clean_context_keyword(element.name) or ""
+
 
 def clean_context_keyword(
     value: str,
@@ -495,9 +461,7 @@ def clean_context_keyword(
     if not value:
         return None
 
-    if value.lower().startswith(
-        ("http://", "https://")
-    ):
+    if value.lower().startswith(("http://", "https://")):
         return None
 
     normalized = value.casefold()
@@ -509,10 +473,7 @@ def clean_context_keyword(
         "please resolve this before saving",
     )
 
-    if any(
-        fragment in normalized
-        for fragment in noise_fragments
-    ):
+    if any(fragment in normalized for fragment in noise_fragments):
         return None
 
     # Avoid aggregate accessibility names containing entire sections.
@@ -524,6 +485,7 @@ def clean_context_keyword(
         return None
 
     return value
+
 
 def deduplicate_keywords(
     keywords: list[str],
@@ -542,6 +504,7 @@ def deduplicate_keywords(
 
     return result
 
+
 def nearest_ancestor(
     element: GUIElement,
     state: GUIState,
@@ -557,6 +520,7 @@ def nearest_ancestor(
 
     return None
 
+
 def parent(
     element: GUIElement,
     state: GUIState,
@@ -565,6 +529,7 @@ def parent(
         return None
 
     return state.elements.get(element.parent_id)
+
 
 def descendants(
     element: GUIElement,
@@ -585,6 +550,7 @@ def descendants(
         pending.extend(child.children_ids)
 
     return result
+
 
 def descendants_with_roles(
     element: GUIElement,

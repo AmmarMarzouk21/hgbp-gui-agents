@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from hgbp_agent.modules.controller.dfs_controller import DFSDecision, DFSDecisionType, OnlineDFSController
+from hgbp_agent.modules.controller.dfs_controller import (
+    DFSDecision,
+    DFSDecisionType,
+    OnlineDFSController,
+)
 from hgbp_agent.modules.execution.executor import ExecutionMode, ExecutionResult
 from hgbp_agent.modules.state.gui_state import GUIState
 
@@ -27,7 +31,7 @@ class RunMetrics:
     agent_runtime_seconds: float = 0.0
     recovery_runtime_seconds: float = 0.0
     evaluation_runtime_seconds: float = 0.0
-    
+
     action_generation_calls: int = 0
     candidate_actions_generated: int = 0
     candidate_actions_considered: int = 0
@@ -35,72 +39,53 @@ class RunMetrics:
 
     @property
     def total_environment_actions(self) -> int:
-        return (
-            self.exploration_actions
-            + self.replay_actions
-        )
+        return self.exploration_actions + self.replay_actions
 
     @property
     def average_backtrack_depth(self) -> float:
         if self.backtrack_count == 0:
             return 0.0
 
-        return (
-            self.backtrack_depth_total
-            / self.backtrack_count
-        )
+        return self.backtrack_depth_total / self.backtrack_count
 
     @property
     def recovery_success_rate(self) -> float | None:
-        attempts = (
-            self.successful_recoveries
-            + self.replay_failures
-        )
+        attempts = self.successful_recoveries + self.replay_failures
 
         if attempts == 0:
             return None
 
-        return (
-            self.successful_recoveries
-            / attempts
-        )
-        
+        return self.successful_recoveries / attempts
+
+
 def record_execution_metrics(
     metrics: RunMetrics,
     execution_result: ExecutionResult,
 ) -> None:
     if execution_result.mode == ExecutionMode.EXPLORE:
-        metrics.exploration_actions += len(
-            execution_result.executed_actions
-        )
+        metrics.exploration_actions += len(execution_result.executed_actions)
         return
 
-    if (
-        execution_result.mode
-        == ExecutionMode.BACKTRACK_REPLAY
-    ):
+    if execution_result.mode == ExecutionMode.BACKTRACK_REPLAY:
         metrics.recovery_reset_count += 1
         metrics.successful_recoveries += 1
-        metrics.replay_actions += len(
-            execution_result.executed_actions
-        )
-        
+        metrics.replay_actions += len(execution_result.executed_actions)
+
+
 def record_backtrack_decision(
     *,
     metrics: RunMetrics,
     decision: DFSDecision,
 ) -> None:
     if (
-        decision.decision_type
-        != DFSDecisionType.BACKTRACK
+        decision.decision_type != DFSDecisionType.BACKTRACK
         or decision.target_state is None
     ):
         return
 
     depth = max(
         0,
-        decision.state.depth
-        - decision.target_state.depth,
+        decision.state.depth - decision.target_state.depth,
     )
 
     metrics.backtrack_depth_total += depth
@@ -108,8 +93,8 @@ def record_backtrack_decision(
         metrics.max_backtrack_depth,
         depth,
     )
-            
-        
+
+
 def finalize_agent_metrics(
     *,
     metrics: RunMetrics,
@@ -118,45 +103,24 @@ def finalize_agent_metrics(
     agent_start_time: float,
     agent_end_time: float,
 ) -> None:
-    metrics.agent_runtime_seconds = (
-        agent_end_time - agent_start_time
-    )
+    metrics.agent_runtime_seconds = agent_end_time - agent_start_time
 
-    metrics.backtrack_count = (
-        controller.backtrack_count
-    )
+    metrics.backtrack_count = controller.backtrack_count
 
-    known_states = (
-        controller.state_memory.all_states()
-    )
+    known_states = controller.state_memory.all_states()
 
-    known_state_ids = {
-        state.state_id
-        for state in known_states
-    }
-    known_state_ids.add(
-        final_state.state_id
-    )
+    known_state_ids = {state.state_id for state in known_states}
+    known_state_ids.add(final_state.state_id)
 
-    metrics.unique_states_visited = len(
-        known_state_ids
-    )
+    metrics.unique_states_visited = len(known_state_ids)
 
     metrics.max_search_depth = max(
-        [
-            state.depth
-            for state in known_states
-        ]
-        + [final_state.depth]
+        [state.depth for state in known_states] + [final_state.depth]
     )
 
-    metrics.final_path_length = (
-        final_state.depth
-    )
-    
-    action_generator = (
-        controller.action_generator
-    )
+    metrics.final_path_length = final_state.depth
+
+    action_generator = controller.action_generator
 
     metrics.action_generation_calls = getattr(
         action_generator,

@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import re
 
-from hgbp_agent.modules.actions.gui_action import GUIAction
-from hgbp_agent.modules.state.gui_state import GUIElement, GUIState
-from hgbp_agent.modules.actions.element_context import (
-    action_context_keywords,
-)
 from hgbp_agent.modules.actions.actions_errors import (
     ActionRebindingError,
 )
+from hgbp_agent.modules.actions.element_context import (
+    action_context_keywords,
+)
+from hgbp_agent.modules.actions.gui_action import GUIAction
+from hgbp_agent.modules.state.gui_state import GUIElement, GUIState
 
 
 def rebind_action(
@@ -46,19 +46,15 @@ def rebind_action(
     same_role_candidates = [
         new_element
         for new_element in new_state.elements.values()
-        if canonical_element_role(
-            new_element.role
-        ) == old_role
+        if canonical_element_role(new_element.role) == old_role
     ]
 
     name_candidates = [
         candidate
         for candidate in same_role_candidates
-        if normalize_element_text(
-            candidate.name
-        ) == old_name
+        if normalize_element_text(candidate.name) == old_name
     ]
-    
+
     if len(name_candidates) == 1:
         candidates = name_candidates
     else:
@@ -67,19 +63,15 @@ def rebind_action(
         # If the name produced zero candidates, broaden to all elements
         # with the same role. This is important for dynamic Magento names
         # such as notice-ABC123.
-        candidates = (
-            name_candidates
-            if name_candidates
-            else same_role_candidates
-        ) 
-        
+        candidates = name_candidates if name_candidates else same_role_candidates
+
         candidates = disambiguate_by_action_context(
             old_element=old_element,
             old_state=old_state,
             candidates=candidates,
             new_state=new_state,
         )
-        
+
         if len(candidates) > 1:
             candidates = disambiguate_element_candidates(
                 old_element=old_element,
@@ -87,7 +79,6 @@ def rebind_action(
                 candidates=candidates,
                 new_state=new_state,
             )
-
 
     if len(candidates) != 1:
         raise ActionRebindingError(
@@ -104,14 +95,10 @@ def rebind_action(
         action.to_raw(),
         count=1,
     )
-    
-    if (
-        new_element_id != old_element_id
-        and rebound_raw == action.to_raw()
-    ):
+
+    if new_element_id != old_element_id and rebound_raw == action.to_raw():
         raise ActionRebindingError(
-            "Could not replace the element ID in action: "
-            f"{action.to_raw()!r}"
+            "Could not replace the element ID in action: " f"{action.to_raw()!r}"
         )
 
     try:
@@ -120,8 +107,8 @@ def rebind_action(
         raise ActionRebindingError(
             f"Could not rebuild action: {rebound_raw!r}"
         ) from exc
-        
-        
+
+
 def disambiguate_element_candidates(
     *,
     old_element: GUIElement,
@@ -158,11 +145,9 @@ def disambiguate_element_candidates(
         if row_matches:
             candidates = row_matches
 
-    old_ancestor_path = (
-        named_ancestor_path(
-            element=old_element,
-            state=old_state,
-        )
+    old_ancestor_path = named_ancestor_path(
+        element=old_element,
+        state=old_state,
     )
 
     path_matches = [
@@ -189,9 +174,7 @@ def nearest_named_row(
     current: GUIElement | None = element
 
     while current is not None:
-        role = canonical_element_role(
-            current.role
-        )
+        role = canonical_element_role(current.role)
 
         if role == "tablerow":
             return row_identifier(
@@ -202,9 +185,7 @@ def nearest_named_row(
         if current.parent_id is None:
             return None
 
-        current = state.elements.get(
-            current.parent_id
-        )
+        current = state.elements.get(current.parent_id)
 
     return None
 
@@ -230,9 +211,7 @@ def row_identifier(
         if child is None:
             continue
 
-        name = normalize_element_text(
-            child.name
-        )
+        name = normalize_element_text(child.name)
 
         if name and name not in names:
             names.append(name)
@@ -254,33 +233,18 @@ def named_ancestor_path(
     """
     Return a small stable structural context for duplicate elements.
     """
-    path: list[
-        tuple[str, str]
-    ] = []
+    path: list[tuple[str, str]] = []
 
     parent_id = element.parent_id
 
-    while (
-        parent_id is not None
-        and len(path) < max_depth
-    ):
-        parent = state.elements.get(
-            parent_id
-        )
+    while parent_id is not None and len(path) < max_depth:
+        parent = state.elements.get(parent_id)
 
         if parent is None:
             break
 
-        parent_role = (
-            canonical_element_role(
-                parent.role
-            )
-        )
-        parent_name = (
-            normalize_element_text(
-                parent.name
-            )
-        )
+        parent_role = canonical_element_role(parent.role)
+        parent_name = normalize_element_text(parent.name)
 
         if parent_name:
             path.append(
@@ -298,11 +262,15 @@ def named_ancestor_path(
 def normalize_element_text(
     value: str,
 ) -> str:
-    return re.sub(
-        r"\s+",
-        " ",
-        value,
-    ).strip().casefold()
+    return (
+        re.sub(
+            r"\s+",
+            " ",
+            value,
+        )
+        .strip()
+        .casefold()
+    )
 
 
 def canonical_element_role(
@@ -314,7 +282,6 @@ def canonical_element_role(
         "row": "tablerow",
         "tablerow": "tablerow",
         "layouttablerow": "tablerow",
-
         "cell": "tablecell",
         "gridcell": "tablecell",
         "layouttablecell": "tablecell",
@@ -325,8 +292,8 @@ def canonical_element_role(
     return role_mapping.get(
         normalized_role,
         normalized_role,
-    )  
-    
+    )
+
 
 def disambiguate_by_action_context(
     *,
@@ -355,13 +322,13 @@ def disambiguate_by_action_context(
         if _normalized_context(
             candidate,
             new_state,
-        ) == old_context
+        )
+        == old_context
     ]
 
     if len(exact_matches) == 1:
         print(
-            "ActionRebinder: uniquely rebound using "
-            "exact action context:",
+            "ActionRebinder: uniquely rebound using " "exact action context:",
             old_context,
         )
         return exact_matches
@@ -371,9 +338,7 @@ def disambiguate_by_action_context(
 
     # If tiny replay differences changed one context field,
     # rank by context overlap.
-    scored: list[
-        tuple[int, GUIElement]
-    ] = []
+    scored: list[tuple[int, GUIElement]] = []
 
     old_context_set = set(old_context)
 
@@ -385,33 +350,21 @@ def disambiguate_by_action_context(
             )
         )
 
-        score = len(
-            old_context_set
-            & candidate_context
-        )
+        score = len(old_context_set & candidate_context)
 
-        scored.append(
-            (score, candidate)
-        )
+        scored.append((score, candidate))
 
     if not scored:
         return candidates
 
-    best_score = max(
-        score
-        for score, _candidate in scored
-    )
+    best_score = max(score for score, _candidate in scored)
 
     # Do not rebind based on only one weak shared word such as
     # "Add Attribute".
     if best_score < 2:
         return candidates
 
-    best_candidates = [
-        candidate
-        for score, candidate in scored
-        if score == best_score
-    ]
+    best_candidates = [candidate for score, candidate in scored if score == best_score]
 
     if len(best_candidates) == 1:
         print(

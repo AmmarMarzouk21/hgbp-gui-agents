@@ -1,10 +1,9 @@
-
-
-from collections.abc import Mapping
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from browser_env import ScriptBrowserEnv
+
 from hgbp_agent.config.run_config import WebArenaRunConfig
 
 
@@ -13,16 +12,10 @@ def load_webarena_task_config(
     task_id: int,
     webarena_root: Path,
 ) -> dict[str, object]:
-    source_config = (
-        webarena_root
-        / "config_files"
-        / f"{task_id}.json"
-    )
+    source_config = webarena_root / "config_files" / f"{task_id}.json"
 
     if not source_config.exists():
-        raise FileNotFoundError(
-            f"WebArena task config not found: {source_config}"
-        )
+        raise FileNotFoundError(f"WebArena task config not found: {source_config}")
 
     with source_config.open(
         "r",
@@ -31,9 +24,7 @@ def load_webarena_task_config(
         task_config = json.load(file)
 
     if not isinstance(task_config, dict):
-        raise ValueError(
-            f"Task config must be a JSON object: {source_config}"
-        )
+        raise ValueError(f"Task config must be a JSON object: {source_config}")
 
     return task_config
 
@@ -45,20 +36,14 @@ def render_task_instruction(
     # the completely rendered instruction.
     intent = task_config.get("intent")
 
-    if (
-        isinstance(intent, str)
-        and intent.strip()
-    ):
+    if isinstance(intent, str) and intent.strip():
         return intent.strip()
 
-    template = task_config.get(
-        "intent_template"
-    )
+    template = task_config.get("intent_template")
 
     if not isinstance(template, str):
         raise KeyError(
-            "Task config contains neither a valid "
-            "'intent' nor 'intent_template'."
+            "Task config contains neither a valid " "'intent' nor 'intent_template'."
         )
 
     variables = task_config.get(
@@ -67,10 +52,7 @@ def render_task_instruction(
     )
 
     if not isinstance(variables, dict):
-        raise ValueError(
-            "WebArena task 'instantiation_dict' "
-            "must be a dictionary."
-        )
+        raise ValueError("WebArena task 'instantiation_dict' " "must be a dictionary.")
 
     rendered = template
 
@@ -104,18 +86,11 @@ def write_runtime_task_config(
         storage_path = Path(storage_state)
 
         if not storage_path.is_absolute():
-            storage_path = (
-                webarena_root / storage_path
-            ).resolve()
+            storage_path = (webarena_root / storage_path).resolve()
 
-        runtime_config["storage_state"] = str(
-            storage_path
-        )
+        runtime_config["storage_state"] = str(storage_path)
 
-    runtime_config_path = (
-        runtime_directory
-        / f"webarena_task_{task_id}.json"
-    )
+    runtime_config_path = runtime_directory / f"webarena_task_{task_id}.json"
 
     runtime_config_path.write_text(
         json.dumps(

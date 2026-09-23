@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import asdict
 import json
 import platform
-from pathlib import Path
 import subprocess
 import sys
+from dataclasses import asdict
+from pathlib import Path
 
 from hgbp_agent.config.run_config import (
     WebArenaRunConfig,
@@ -72,23 +72,15 @@ def agent_config_to_dict(
 ) -> dict[str, object]:
     data = asdict(config)
 
-    data["webarena_root"] = str(
-        config.webarena_root
-    )
+    data["webarena_root"] = str(config.webarena_root)
 
     # Replace the requested LLM config with the
     # actual resolved client config.
     # This also guarantees API keys are never saved.
-    data["llm"] = (
-        llm_client.public_config()
-    )
+    data["llm"] = llm_client.public_config()
 
-    data["search_algorithm"] = (
-        "online_dfs"
-    )
-    data["backtracking_mode"] = (
-        "reset_and_replay"
-    )
+    data["search_algorithm"] = "online_dfs"
+    data["backtracking_mode"] = "reset_and_replay"
 
     return data
 
@@ -105,64 +97,35 @@ def pipeline_result_to_dict(
 ) -> dict[str, object]:
     result_data = asdict(result)
 
-    task_id = result_data.pop(
-        "task_id"
-    )
-    task_instruction = result_data.pop(
-        "task_instruction"
-    )
-    metrics = result_data.pop(
-        "metrics"
-    )
+    task_id = result_data.pop("task_id")
+    task_instruction = result_data.pop("task_instruction")
+    metrics = result_data.pop("metrics")
 
-    metrics[
-        "total_environment_actions"
-    ] = (
-        result.metrics.total_environment_actions
-    )
+    metrics["total_environment_actions"] = result.metrics.total_environment_actions
 
-    metrics[
-        "average_backtrack_depth"
-    ] = (
-        result.metrics.average_backtrack_depth
-    )
+    metrics["average_backtrack_depth"] = result.metrics.average_backtrack_depth
 
-    metrics[
-        "recovery_success_rate"
-    ] = (
-        result.metrics.recovery_success_rate
-    )
+    metrics["recovery_success_rate"] = result.metrics.recovery_success_rate
 
     return {
         "schema_version": 1,
         "run_id": run_id,
         "started_at_utc": started_at_utc,
         "finished_at_utc": finished_at_utc,
-
         "experiment": experiment_metadata,
-
         "task": {
             "benchmark": "webarena",
             "task_id": task_id,
             "task_instruction": task_instruction,
         },
-
         "agent_config": agent_config_to_dict(
             config=config,
             llm_client=llm_client,
         ),
-
         "result": result_data,
-
         "metrics": metrics,
-
-        "llm_metrics": (
-            llm_client.telemetry.summary()
-        ),
-
-        "llm_calls": (
-            llm_client.telemetry.to_dicts()
-        ),
+        "llm_metrics": (llm_client.telemetry.summary()),
+        "llm_calls": (llm_client.telemetry.to_dicts()),
     }
 
 

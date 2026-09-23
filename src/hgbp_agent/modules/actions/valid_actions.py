@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from hgbp_agent.modules.actions.action_generator_context import (
     ActionHistoryRecord,
 )
+from hgbp_agent.modules.actions.element_context import (
+    clean_context_keyword,
+)
 from hgbp_agent.modules.actions.gui_action import (
     ActionTypes,
     GUIAction,
@@ -16,9 +19,6 @@ from hgbp_agent.utils.constants import (
     MAX_PAGE_NUMBER,
     SPECIAL_KEYS,
     TYPING_MAX_LENGTH,
-)
-from hgbp_agent.modules.actions.element_context import (
-    clean_context_keyword,
 )
 
 EXCLUDED_LINK_NAMES = {
@@ -109,7 +109,7 @@ class ValidActions:
 
     dummy_text: str = "dummy"
     dummy_stop_answer: str = "done"
-    
+
     # For large tables, generate actions only for the first data rows.
     max_rows_per_table: int = 20
 
@@ -133,7 +133,7 @@ class ValidActions:
     # If a textbox already contains a value, do not generate another
     # type action for it.
     skip_filled_text_inputs: bool = False
-    
+
     randomize_action_order: bool = False
     action_order_seed: int = 1
 
@@ -145,7 +145,6 @@ class ValidActions:
     # 1 means type and then press Enter. For now, only generate normal
     # typing actions because Enter can submit forms prematurely.
     type_enter_flags: tuple[int, ...] = (0,)
-    
 
     def get_available_actions(
         self,
@@ -160,9 +159,7 @@ class ValidActions:
                 last_action_record=last_action_record,
             )
         )
-        raw_actions.extend(
-            self._global_actions(state)
-        )
+        raw_actions.extend(self._global_actions(state))
 
         actions = self._to_gui_actions(raw_actions)
         if self.randomize_action_order:
@@ -177,23 +174,19 @@ class ValidActions:
     ) -> list[str]:
         raw_actions: list[str] = []
 
-        excluded_row_ids = (
-            self._excluded_table_row_ids(state)
-        )
+        excluded_row_ids = self._excluded_table_row_ids(state)
 
         seen_click_targets: set[int] = set()
         seen_hover_targets: set[int] = set()
 
-        dummy_text = self.dummy_text[
-            :TYPING_MAX_LENGTH
-        ]
+        dummy_text = self.dummy_text[:TYPING_MAX_LENGTH]
 
         for element_id in state.element_ids:
             element = state.elements.get(element_id)
 
             if element is None:
                 continue
-            
+
             if self._is_inside_excluded_row(
                 element=element,
                 state=state,
@@ -202,62 +195,43 @@ class ValidActions:
                 continue
 
             if self.include_click:
-                click_target = (
-                    self._representative_interaction_target(
-                        element=element,
-                        state=state,
-                        allowed_roles=CLICKABLE_ROLES,
-                        skip_selected_tabs=True,
-                    )
+                click_target = self._representative_interaction_target(
+                    element=element,
+                    state=state,
+                    allowed_roles=CLICKABLE_ROLES,
+                    skip_selected_tabs=True,
                 )
 
                 if (
                     click_target is not None
-                    and click_target.element_id
-                    not in seen_click_targets
+                    and click_target.element_id not in seen_click_targets
                     and not self._repeats_last_click(
                         element=click_target,
                         last_action_record=last_action_record,
                     )
-                    and not self._is_excluded_link(
-                        click_target
-                    )
+                    and not self._is_excluded_link(click_target)
                 ):
-                    raw_actions.append(
-                        f"click [{click_target.element_id}]"
-                    )
-                    seen_click_targets.add(
-                        click_target.element_id
-                    )
+                    raw_actions.append(f"click [{click_target.element_id}]")
+                    seen_click_targets.add(click_target.element_id)
 
             if self.include_hover:
-                hover_target = (
-                    self._representative_interaction_target(
-                        element=element,
-                        state=state,
-                        allowed_roles=HOVERABLE_ROLES,
-                        skip_selected_tabs=False,
-                    )
+                hover_target = self._representative_interaction_target(
+                    element=element,
+                    state=state,
+                    allowed_roles=HOVERABLE_ROLES,
+                    skip_selected_tabs=False,
                 )
 
                 if (
                     hover_target is not None
-                    and hover_target.element_id
-                    not in seen_hover_targets
+                    and hover_target.element_id not in seen_hover_targets
                 ):
-                    raw_actions.append(
-                        f"hover [{hover_target.element_id}]"
-                    )
-                    seen_hover_targets.add(
-                        hover_target.element_id
-                    )
+                    raw_actions.append(f"hover [{hover_target.element_id}]")
+                    seen_hover_targets.add(hover_target.element_id)
 
-            if (
-                self.include_type
-                and self._is_typeable_element(
-                    element=element,
-                    state=state,
-                )
+            if self.include_type and self._is_typeable_element(
+                element=element,
+                state=state,
             ):
                 for enter_flag in self.type_enter_flags:
                     raw_actions.append(
@@ -267,8 +241,7 @@ class ValidActions:
                     )
 
         return raw_actions
-    
-    
+
     def _repeats_last_click(
         self,
         element: GUIElement,
@@ -295,26 +268,27 @@ class ValidActions:
         previous_name = self._normalize_element_name(
             last_action_record.target_name or ""
         )
-        current_name = self._normalize_element_name(
-            element.name
-        )
+        current_name = self._normalize_element_name(element.name)
 
         if not previous_name or not current_name:
             return False
 
         return previous_name == current_name
 
-
     @staticmethod
     def _normalize_element_name(
         value: str,
     ) -> str:
-        return re.sub(
-            r"\s+",
-            " ",
-            value,
-        ).strip().casefold()
-    
+        return (
+            re.sub(
+                r"\s+",
+                " ",
+                value,
+            )
+            .strip()
+            .casefold()
+        )
+
     def _excluded_table_row_ids(
         self,
         state: GUIState,
@@ -364,15 +338,10 @@ class ValidActions:
             if len(rows) <= self.max_rows_per_table:
                 continue
 
-            for row in rows[
-                self.max_rows_per_table:
-            ]:
-                excluded_row_ids.add(
-                    row.element_id
-                )
+            for row in rows[self.max_rows_per_table :]:
+                excluded_row_ids.add(row.element_id)
 
         return excluded_row_ids
-
 
     def _nearest_table(
         self,
@@ -396,7 +365,6 @@ class ValidActions:
             parent_id = parent.parent_id
 
         return None
-
 
     def _row_contains_column_header(
         self,
@@ -422,7 +390,6 @@ class ValidActions:
 
         return False
 
-
     def _is_inside_excluded_row(
         self,
         element: GUIElement,
@@ -441,9 +408,7 @@ class ValidActions:
             if current.parent_id is None:
                 return False
 
-            current = state.elements.get(
-                current.parent_id
-            )
+            current = state.elements.get(current.parent_id)
 
         return False
 
@@ -479,10 +444,7 @@ class ValidActions:
             role = current.role.lower()
 
             if role in allowed_roles:
-                if role != "generic":
-                    interactive_chain.append(current)
-
-                elif (
+                if role != "generic" or (
                     current.element_id == element.element_id
                     and not current.children_ids
                     and not self._is_noisy_generic(current)
@@ -492,9 +454,7 @@ class ValidActions:
             if current.parent_id is None:
                 break
 
-            current = state.elements.get(
-                current.parent_id
-            )
+            current = state.elements.get(current.parent_id)
 
         if not interactive_chain:
             return None
@@ -546,10 +506,7 @@ class ValidActions:
 
         normalized = name.casefold()
 
-        return any(
-            item in normalized
-            for item in noise
-        )
+        return any(item in normalized for item in noise)
 
     @staticmethod
     def _is_disabled(
@@ -567,8 +524,7 @@ class ValidActions:
     ) -> bool:
         return (
             re.search(
-                rf"\b{re.escape(property_name)}"
-                rf":\s*True\b",
+                rf"\b{re.escape(property_name)}" rf":\s*True\b",
                 element.raw_line,
                 flags=re.IGNORECASE,
             )
@@ -588,12 +544,9 @@ class ValidActions:
         if self._is_disabled(element):
             return False
 
-        if (
-            self.skip_filled_text_inputs
-            and self._text_input_has_value(
-                element=element,
-                state=state,
-            )
+        if self.skip_filled_text_inputs and self._text_input_has_value(
+            element=element,
+            state=state,
         ):
             return False
 
@@ -619,10 +572,7 @@ class ValidActions:
             if child is None:
                 continue
 
-            if (
-                child.role.lower() == "statictext"
-                and child.name.strip()
-            ):
+            if child.role.lower() == "statictext" and child.name.strip():
                 return True
 
         # Some accessibility trees expose the value as an attribute on
@@ -632,10 +582,7 @@ class ValidActions:
             element.raw_line,
         )
 
-        if (
-            value_match is not None
-            and value_match.group(1).strip()
-        ):
+        if value_match is not None and value_match.group(1).strip():
             return True
 
         return False
@@ -648,15 +595,11 @@ class ValidActions:
 
         if self.include_scroll:
             for direction in self.scroll_directions:
-                raw_actions.append(
-                    f"scroll [{direction}]"
-                )
+                raw_actions.append(f"scroll [{direction}]")
 
         if self.include_press:
             for key in SPECIAL_KEYS:
-                raw_actions.append(
-                    f"press [{key}]"
-                )
+                raw_actions.append(f"press [{key}]")
 
         if self.include_new_tab:
             raw_actions.append("new_tab")
@@ -665,12 +608,8 @@ class ValidActions:
             raw_actions.append("close_tab")
 
         if self.include_tab_focus:
-            for tab_index in self._extract_tab_indices(
-                state
-            ):
-                raw_actions.append(
-                    f"tab_focus [{tab_index}]"
-                )
+            for tab_index in self._extract_tab_indices(state):
+                raw_actions.append(f"tab_focus [{tab_index}]")
 
         if self.include_go_back:
             raw_actions.append("go_back")
@@ -678,18 +617,11 @@ class ValidActions:
         if self.include_go_forward:
             raw_actions.append("go_forward")
 
-        if (
-            self.include_goto_current_url
-            and state.url
-        ):
-            raw_actions.append(
-                f"goto [{state.url}]"
-            )
+        if self.include_goto_current_url and state.url:
+            raw_actions.append(f"goto [{state.url}]")
 
         if self.include_stop:
-            raw_actions.append(
-                f"stop [{self.dummy_stop_answer}]"
-            )
+            raw_actions.append(f"stop [{self.dummy_stop_answer}]")
 
         return raw_actions
 
@@ -710,11 +642,7 @@ class ValidActions:
             state.observation_text,
         )
 
-        current_index = (
-            int(current_match.group(1))
-            if current_match
-            else None
-        )
+        current_index = int(current_match.group(1)) if current_match else None
 
         return [
             tab_index
@@ -734,9 +662,7 @@ class ValidActions:
                 continue
 
             try:
-                action = GUIAction.from_raw(
-                    raw_action
-                )
+                action = GUIAction.from_raw(raw_action)
             except Exception as exc:
                 print(
                     "ValidActions: failed to parse action:",
@@ -749,7 +675,7 @@ class ValidActions:
             seen_raw_actions.add(raw_action)
 
         return actions
-    
+
     @staticmethod
     def _is_excluded_link(
         element: GUIElement,
@@ -757,9 +683,7 @@ class ValidActions:
         if element.role.lower() != "link":
             return False
 
-        name = clean_context_keyword(
-            element.name or ""
-        )
+        name = clean_context_keyword(element.name or "")
 
         if not name:
             return False
