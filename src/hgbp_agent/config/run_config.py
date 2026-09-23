@@ -1,16 +1,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping, TypeVar
+from typing import TypeVar
 
-
-DEFAULT_WEBARENA_ROOT = (
-    Path.home()
-    / "projects"
-    / "webarena"
-)
+DEFAULT_WEBARENA_ROOT = Path.home() / "projects" / "webarena"
 
 
 @dataclass(frozen=True)
@@ -121,13 +117,9 @@ class RecoveryRunConfig:
 
 @dataclass(frozen=True)
 class WebArenaRunConfig:
-    llm: LLMRunConfig = field(
-        default_factory=LLMRunConfig
-    )
+    llm: LLMRunConfig = field(default_factory=LLMRunConfig)
 
-    planner: PlannerRunConfig = field(
-        default_factory=PlannerRunConfig
-    )
+    planner: PlannerRunConfig = field(default_factory=PlannerRunConfig)
 
     completion_detector: CompletionDetectorRunConfig = field(
         default_factory=CompletionDetectorRunConfig
@@ -137,17 +129,13 @@ class WebArenaRunConfig:
         default_factory=ActionGeneratorRunConfig
     )
 
-    valid_actions: ValidActionsRunConfig = field(
-        default_factory=ValidActionsRunConfig
-    )
+    valid_actions: ValidActionsRunConfig = field(default_factory=ValidActionsRunConfig)
 
     state_observer: StateObserverRunConfig = field(
         default_factory=StateObserverRunConfig
     )
 
-    recovery: RecoveryRunConfig = field(
-        default_factory=RecoveryRunConfig
-    )
+    recovery: RecoveryRunConfig = field(default_factory=RecoveryRunConfig)
 
     use_planner: bool = True
     plan_steps: tuple[str, ...] | None = None
@@ -177,14 +165,10 @@ T = TypeVar("T")
 def load_run_config(
     config_path: str | Path,
 ) -> WebArenaRunConfig:
-    path = Path(
-        config_path
-    ).expanduser().resolve()
+    path = Path(config_path).expanduser().resolve()
 
     if not path.exists():
-        raise FileNotFoundError(
-            f"Run config not found: {path}"
-        )
+        raise FileNotFoundError(f"Run config not found: {path}")
 
     with path.open(
         "r",
@@ -193,14 +177,9 @@ def load_run_config(
         data = json.load(file)
 
     if not isinstance(data, dict):
-        raise ValueError(
-            "Run config must be a JSON object: "
-            f"{path}"
-        )
+        raise ValueError("Run config must be a JSON object: " f"{path}")
 
-    return run_config_from_mapping(
-        data
-    )
+    return run_config_from_mapping(data)
 
 
 def run_config_from_mapping(
@@ -229,17 +208,11 @@ def run_config_from_mapping(
         "reset_ui_state",
     }
 
-    unknown_fields = (
-        set(data)
-        - allowed_fields
-    )
+    unknown_fields = set(data) - allowed_fields
 
     if unknown_fields:
         raise ValueError(
-            "Unknown run config field(s): "
-            + ", ".join(
-                sorted(unknown_fields)
-            )
+            "Unknown run config field(s): " + ", ".join(sorted(unknown_fields))
         )
 
     llm = _build_section(
@@ -257,24 +230,16 @@ def run_config_from_mapping(
     completion_detector = _build_section(
         data=data,
         name="completion_detector",
-        config_type=(
-            CompletionDetectorRunConfig
-        ),
+        config_type=(CompletionDetectorRunConfig),
     )
 
     action_generator = _build_section(
         data=data,
         name="action_generator",
-        config_type=(
-            ActionGeneratorRunConfig
-        ),
+        config_type=(ActionGeneratorRunConfig),
     )
 
-    valid_actions = (
-        _build_valid_actions_config(
-            data
-        )
-    )
+    valid_actions = _build_valid_actions_config(data)
 
     state_observer = _build_section(
         data=data,
@@ -288,9 +253,7 @@ def run_config_from_mapping(
         config_type=RecoveryRunConfig,
     )
 
-    plan_steps = _read_plan_steps(
-        data.get("plan_steps")
-    )
+    plan_steps = _read_plan_steps(data.get("plan_steps"))
 
     use_planner = _read_bool(
         data,
@@ -298,14 +261,8 @@ def run_config_from_mapping(
         default=True,
     )
 
-    if (
-        not use_planner
-        and not plan_steps
-    ):
-        raise ValueError(
-            "use_planner=false requires "
-            "at least one plan step."
-        )
+    if not use_planner and not plan_steps:
+        raise ValueError("use_planner=false requires " "at least one plan step.")
 
     max_dfs_decisions = _read_positive_int(
         data,
@@ -322,9 +279,7 @@ def run_config_from_mapping(
         raw_webarena_root,
         str,
     ):
-        raise ValueError(
-            "webarena_root must be a string."
-        )
+        raise ValueError("webarena_root must be a string.")
 
     observation_type = data.get(
         "observation_type",
@@ -335,9 +290,7 @@ def run_config_from_mapping(
         observation_type,
         str,
     ):
-        raise ValueError(
-            "observation_type must be a string."
-        )
+        raise ValueError("observation_type must be a string.")
 
     viewport_width = _read_positive_int(
         data,
@@ -351,12 +304,10 @@ def run_config_from_mapping(
         default=720,
     )
 
-    sleep_after_execution_seconds = (
-        _read_non_negative_float(
-            data,
-            "sleep_after_execution_seconds",
-            default=10.0,
-        )
+    sleep_after_execution_seconds = _read_non_negative_float(
+        data,
+        "sleep_after_execution_seconds",
+        default=10.0,
     )
 
     _validate_llm_config(llm)
@@ -369,53 +320,34 @@ def run_config_from_mapping(
         valid_actions=valid_actions,
         state_observer=state_observer,
         recovery=recovery,
-
         use_planner=use_planner,
         plan_steps=plan_steps,
-
-        max_dfs_decisions=(
-            max_dfs_decisions
-        ),
-
-        webarena_root=Path(
-            raw_webarena_root
-        ).expanduser(),
-
+        max_dfs_decisions=(max_dfs_decisions),
+        webarena_root=Path(raw_webarena_root).expanduser(),
         headless=_read_bool(
             data,
             "headless",
             default=False,
         ),
-
         current_viewport_only=_read_bool(
             data,
             "current_viewport_only",
             default=False,
         ),
-
         print_observations=_read_bool(
             data,
             "print_observations",
             default=True,
         ),
-
-        observation_type=(
-            observation_type
-        ),
-
+        observation_type=(observation_type),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
-
-        sleep_after_execution_seconds=(
-            sleep_after_execution_seconds
-        ),
-
+        sleep_after_execution_seconds=(sleep_after_execution_seconds),
         reset_docker_container=_read_bool(
             data,
             "reset_docker_container",
             default=False,
         ),
-
         reset_ui_state=_read_bool(
             data,
             "reset_ui_state",
@@ -436,20 +368,13 @@ def _build_section(
     )
 
     if not isinstance(raw, dict):
-        raise ValueError(
-            f"{name!r} must be an object."
-        )
+        raise ValueError(f"{name!r} must be an object.")
 
     try:
-        return config_type(
-            **raw
-        )
+        return config_type(**raw)
 
     except TypeError as exc:
-        raise ValueError(
-            f"Invalid {name!r} "
-            f"configuration: {exc}"
-        ) from exc
+        raise ValueError(f"Invalid {name!r} " f"configuration: {exc}") from exc
 
 
 def _build_valid_actions_config(
@@ -461,59 +386,37 @@ def _build_valid_actions_config(
     )
 
     if not isinstance(raw, dict):
-        raise ValueError(
-            "'valid_actions' must be "
-            "an object."
-        )
+        raise ValueError("'valid_actions' must be " "an object.")
 
     values = dict(raw)
 
     if "scroll_directions" in values:
-        raw_directions = values[
-            "scroll_directions"
-        ]
+        raw_directions = values["scroll_directions"]
 
         if not isinstance(
             raw_directions,
             list,
         ):
-            raise ValueError(
-                "valid_actions.scroll_directions "
-                "must be a list."
-            )
+            raise ValueError("valid_actions.scroll_directions " "must be a list.")
 
-        values["scroll_directions"] = (
-            tuple(raw_directions)
-        )
+        values["scroll_directions"] = tuple(raw_directions)
 
     if "type_enter_flags" in values:
-        raw_flags = values[
-            "type_enter_flags"
-        ]
+        raw_flags = values["type_enter_flags"]
 
         if not isinstance(
             raw_flags,
             list,
         ):
-            raise ValueError(
-                "valid_actions.type_enter_flags "
-                "must be a list."
-            )
+            raise ValueError("valid_actions.type_enter_flags " "must be a list.")
 
-        values["type_enter_flags"] = (
-            tuple(raw_flags)
-        )
+        values["type_enter_flags"] = tuple(raw_flags)
 
     try:
-        return ValidActionsRunConfig(
-            **values
-        )
+        return ValidActionsRunConfig(**values)
 
     except TypeError as exc:
-        raise ValueError(
-            "Invalid 'valid_actions' "
-            f"configuration: {exc}"
-        ) from exc
+        raise ValueError("Invalid 'valid_actions' " f"configuration: {exc}") from exc
 
 
 def _read_plan_steps(
@@ -523,25 +426,12 @@ def _read_plan_steps(
         return None
 
     if not isinstance(value, list):
-        raise ValueError(
-            "plan_steps must be null "
-            "or a list of strings."
-        )
+        raise ValueError("plan_steps must be null " "or a list of strings.")
 
-    if not all(
-        isinstance(step, str)
-        for step in value
-    ):
-        raise ValueError(
-            "Every plan step must be "
-            "a string."
-        )
+    if not all(isinstance(step, str) for step in value):
+        raise ValueError("Every plan step must be " "a string.")
 
-    steps = tuple(
-        step.strip()
-        for step in value
-        if step.strip()
-    )
+    steps = tuple(step.strip() for step in value if step.strip())
 
     return steps or None
 
@@ -561,9 +451,7 @@ def _read_bool(
         value,
         bool,
     ):
-        raise ValueError(
-            f"{name!r} must be boolean."
-        )
+        raise ValueError(f"{name!r} must be boolean.")
 
     return value
 
@@ -579,15 +467,8 @@ def _read_positive_int(
         default,
     )
 
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int)
-        or value <= 0
-    ):
-        raise ValueError(
-            f"{name!r} must be a "
-            "positive integer."
-        )
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name!r} must be a " "positive integer.")
 
     return value
 
@@ -611,10 +492,7 @@ def _read_non_negative_float(
         )
         or value < 0
     ):
-        raise ValueError(
-            f"{name!r} must be a "
-            "non-negative number."
-        )
+        raise ValueError(f"{name!r} must be a " "non-negative number.")
 
     return float(value)
 
@@ -627,22 +505,11 @@ def _validate_llm_config(
         "openai_compatible",
     }:
         raise ValueError(
-            "llm.client must be "
-            "'ollama_native' or "
-            "'openai_compatible'."
+            "llm.client must be " "'ollama_native' or " "'openai_compatible'."
         )
 
-    if (
-        config.num_ctx is not None
-        and config.num_ctx <= 0
-    ):
-        raise ValueError(
-            "llm.num_ctx must be a "
-            "positive integer or null."
-        )
+    if config.num_ctx is not None and config.num_ctx <= 0:
+        raise ValueError("llm.num_ctx must be a " "positive integer or null.")
 
     if config.timeout_seconds <= 0:
-        raise ValueError(
-            "llm.timeout_seconds must "
-            "be positive."
-        )
+        raise ValueError("llm.timeout_seconds must " "be positive.")

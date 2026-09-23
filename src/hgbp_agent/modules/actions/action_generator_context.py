@@ -43,10 +43,7 @@ class ActionHistoryRecord:
 
                 if element is not None:
                     target_role = element.role.strip() or None
-                    target_name = (
-                        " ".join(element.name.split()).strip()
-                        or None
-                    )
+                    target_name = " ".join(element.name.split()).strip() or None
 
         return cls(
             action=action,
@@ -60,21 +57,14 @@ class ActionHistoryRecord:
         parts = [self.action.to_raw()]
 
         if self.target_role and self.target_name:
-            parts.append(
-                f"target={self.target_role} "
-                f"'{self.target_name}'"
-            )
+            parts.append(f"target={self.target_role} " f"'{self.target_name}'")
         elif self.target_role:
-            parts.append(
-                f"target={self.target_role}"
-            )
+            parts.append(f"target={self.target_role}")
         elif self.action.element_id is None:
             parts.append("target=browser-level action")
 
         if self.source_title:
-            parts.append(
-                f"from page='{self.source_title}'"
-            )
+            parts.append(f"from page='{self.source_title}'")
 
         return " | ".join(parts)
 
@@ -104,9 +94,7 @@ class ActionGenerationContext:
         self,
         max_actions: int = 10,
     ) -> str:
-        records = self.action_history[
-            -max_actions:
-        ]
+        records = self.action_history[-max_actions:]
 
         if not records:
             return "No actions on the current trajectory."
@@ -124,9 +112,7 @@ class ActionGenerationContext:
         max_observations: int = 2,
         max_chars_per_observation: int = 7000,
     ) -> str:
-        observations = self.observation_history[
-            -max_observations:
-        ]
+        observations = self.observation_history[-max_observations:]
 
         if not observations:
             return "No previous observations available."
@@ -138,12 +124,9 @@ class ActionGenerationContext:
             start=1,
         ):
             chunks.append(
-                f"Observation {index}:\n"
-                f"{observation[:max_chars_per_observation]}"
+                f"Observation {index}:\n" f"{observation[:max_chars_per_observation]}"
             )
             if len(observation) > max_chars_per_observation:
-                chunks.append(
-                    "... (Rest of observation truncated due to length limit)"
-                )
+                chunks.append("... (Rest of observation truncated due to length limit)")
 
         return "\n\n".join(chunks)

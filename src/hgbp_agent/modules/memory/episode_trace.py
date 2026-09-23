@@ -14,9 +14,7 @@ class TraceStep:
     reward: float = 0.0
     terminated: bool = False
     truncated: bool = False
-    info: dict[str, Any] = field(
-        default_factory=dict
-    )
+    info: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -30,12 +28,8 @@ class EpisodeTrace:
     """
 
     initial_observation: Any | None = None
-    initial_info: dict[str, Any] = field(
-        default_factory=dict
-    )
-    steps: list[TraceStep] = field(
-        default_factory=list
-    )
+    initial_info: dict[str, Any] = field(default_factory=dict)
+    steps: list[TraceStep] = field(default_factory=list)
 
     def reset(self) -> None:
         self.initial_observation = None
@@ -88,15 +82,11 @@ class EpisodeTrace:
             stop_action
         """
         if self.initial_observation is None:
-            raise RuntimeError(
-                "Episode trace has no initial observation."
-            )
+            raise RuntimeError("Episode trace has no initial observation.")
 
         trajectory: list[Any] = [
             {
-                "observation": (
-                    self.initial_observation
-                ),
+                "observation": (self.initial_observation),
                 "info": self.initial_info,
             }
         ]
@@ -105,46 +95,29 @@ class EpisodeTrace:
             if step.env_action is None:
                 continue
 
-            trajectory.append(
-                step.env_action
-            )
+            trajectory.append(step.env_action)
 
             trajectory.append(
                 {
-                    "observation": (
-                        step.observation
-                    ),
+                    "observation": (step.observation),
                     "info": step.info,
                 }
             )
 
-        trajectory.append(
-            create_stop_action(
-                final_answer or ""
-            )
-        )
+        trajectory.append(create_stop_action(final_answer or ""))
 
         return trajectory
 
     def raw_actions(self) -> list[str]:
-        return [
-            step.raw_action
-            for step in self.steps
-        ]
+        return [step.raw_action for step in self.steps]
 
     def observations(self) -> list[Any]:
         if self.initial_observation is None:
-            return [
-                step.observation
-                for step in self.steps
-            ]
+            return [step.observation for step in self.steps]
 
         return [
             self.initial_observation,
-            *[
-                step.observation
-                for step in self.steps
-            ],
+            *[step.observation for step in self.steps],
         ]
 
     def last_observation(
@@ -159,7 +132,4 @@ class EpisodeTrace:
         return len(self.steps)
 
     def is_empty(self) -> bool:
-        return (
-            self.initial_observation is None
-            and not self.steps
-        )
+        return self.initial_observation is None and not self.steps

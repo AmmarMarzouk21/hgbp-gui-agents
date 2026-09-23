@@ -20,9 +20,7 @@ class ExecutionMemory:
 
     states: list[GUIState] = field(default_factory=list)
     actions: list[GUIAction] = field(default_factory=list)
-    action_records: list[ActionHistoryRecord] = field(
-        default_factory=list
-    )
+    action_records: list[ActionHistoryRecord] = field(default_factory=list)
 
     def reset(self) -> None:
         self.states.clear()
@@ -73,31 +71,22 @@ class ExecutionMemory:
     def observation_history(
         self,
     ) -> tuple[str, ...]:
-        return tuple(
-            state.observation_text
-            for state in self.states
-        )
+        return tuple(state.observation_text for state in self.states)
 
     def recent_actions(
         self,
         max_actions: int = 10,
     ) -> tuple[GUIAction, ...]:
-        return tuple(
-            self.actions[-max_actions:]
-        )
+        return tuple(self.actions[-max_actions:])
 
     def recent_action_records(
         self,
         max_actions: int = 10,
     ) -> tuple[ActionHistoryRecord, ...]:
-        return tuple(
-            self.action_records[-max_actions:]
-        )
+        return tuple(self.action_records[-max_actions:])
 
     def recent_states(
         self,
         max_states: int = 3,
     ) -> tuple[GUIState, ...]:
-        return tuple(
-            self.states[-max_states:]
-        )
+        return tuple(self.states[-max_states:])

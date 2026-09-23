@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+
 from hgbp_agent.modules.actions.gui_action import GUIAction
+
 
 @dataclass
 class GUIElement:
@@ -14,7 +16,8 @@ class GUIElement:
 
     parent_id: int | None = None
     children_ids: tuple[int, ...] = ()
-    
+
+
 @dataclass
 class GUIState:
     """
@@ -33,15 +36,13 @@ class GUIState:
     elements: dict[int, GUIElement] = field(default_factory=dict)
 
     # agent ID -> current Chromium/WebArena ID
-    browser_id_by_agent_id: dict[int, int] = field(
-        default_factory=dict
-    )
+    browser_id_by_agent_id: dict[int, int] = field(default_factory=dict)
 
     path_actions: tuple[GUIAction, ...] = ()
     depth: int = 0
-    
+
     # Exact state from which each path action was originally executed.
-    path_source_states: tuple["GUIState", ...] = field(
+    path_source_states: tuple[GUIState, ...] = field(
         default_factory=tuple,
         repr=False,
     )

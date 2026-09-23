@@ -15,11 +15,7 @@ class TaskPlan:
     steps: tuple[PlanStep, ...]
 
     def as_text(self) -> str:
-        return "\n".join(
-            f"{step.index}. {step.description}"
-            for step in self.steps
-        )
+        return "\n".join(f"{step.index}. {step.description}" for step in self.steps)
 
     def is_empty(self) -> bool:
         return len(self.steps) == 0
-    

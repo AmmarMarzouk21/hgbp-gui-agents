@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from hgbp_agent.modules.completion.completion_detector import CompletionResult
 
 
-
 @dataclass(frozen=True)
 class CompletionContext:
     task_instruction: str
@@ -21,7 +20,7 @@ class CompletionContext:
 
     action_history: tuple[ActionHistoryRecord, ...]
     observation_history: tuple[str, ...]
-    
+
     last_completion_result: CompletionResult | None = None
 
     plan: TaskPlan | None = None
@@ -68,7 +67,7 @@ class CompletionContext:
             return "No plan available."
 
         return self.plan.as_text()
-    
+
     def last_completion_result_text(self) -> str:
         if self.last_completion_result is None:
             return "No previous completion result available."

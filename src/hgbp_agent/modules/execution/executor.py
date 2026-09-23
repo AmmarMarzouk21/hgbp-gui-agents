@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 import difflib
+import time
 from dataclasses import dataclass, field
 from enum import Enum
-import time
 from typing import Any
 
 from hgbp_agent.env.webarena_adapter import (
@@ -15,22 +16,22 @@ from hgbp_agent.modules.actions.action_binder import (
 from hgbp_agent.modules.actions.action_generator_context import (
     ActionHistoryRecord,
 )
+from hgbp_agent.modules.actions.actions_errors import (
+    ActionRebindingError,
+)
 from hgbp_agent.modules.actions.gui_action import (
     ActionTypes,
     GUIAction,
+)
+from hgbp_agent.modules.actions.semantic_action_rebinder import (
+    rebind_action,
 )
 from hgbp_agent.modules.controller.dfs_controller import (
     DFSDecision,
     DFSDecisionType,
 )
-from hgbp_agent.modules.actions.semantic_action_rebinder import (
-    rebind_action,
-)
 from hgbp_agent.modules.execution.execution_errors import (
     ReplayError,
-)
-from hgbp_agent.modules.actions.actions_errors import (
-    ActionRebindingError,
 )
 from hgbp_agent.modules.memory.episode_trace import EpisodeTrace
 from hgbp_agent.modules.state.gui_state import GUIState
@@ -103,9 +104,7 @@ class Executor:
         Reset the task and return the initial GUIState.
         Use this once at the beginning of a run.
         """
-        observation = self.adapter.reset(
-            self.task_config_path
-        )
+        observation = self.adapter.reset(self.task_config_path)
 
         if self.episode_trace is not None:
             self.episode_trace.reset()
@@ -150,12 +149,10 @@ class Executor:
         decision: DFSDecision,
     ) -> ExecutionResult:
         if decision.action is None:
-            raise ValueError(
-                "EXPLORE decision must contain an action"
-            )
+            raise ValueError("EXPLORE decision must contain an action")
         start_time = time.perf_counter()
         agent_action = decision.action
-        
+
         action_record = ActionHistoryRecord.capture(
             action=agent_action,
             state=decision.state,
@@ -171,17 +168,11 @@ class Executor:
             "Executor: browser/env time:",
             time.perf_counter() - start,
         )
-        
-        # Store the stable agent action, not the temporary browser action.
-        path_actions = (
-            decision.state.path_actions
-            + (agent_action,)
-        )
 
-        path_source_states = (
-            decision.state.path_source_states
-            + (decision.state,)
-        )
+        # Store the stable agent action, not the temporary browser action.
+        path_actions = decision.state.path_actions + (agent_action,)
+
+        path_source_states = decision.state.path_source_states + (decision.state,)
 
         start = time.perf_counter()
         new_state = self.state_observer.to_state(
@@ -219,9 +210,7 @@ class Executor:
         decision: DFSDecision,
     ) -> ExecutionResult:
         if decision.target_state is None:
-            raise ValueError(
-                "BACKTRACK decision must contain a target state"
-            )
+            raise ValueError("BACKTRACK decision must contain a target state")
 
         start_time = time.perf_counter()
 
@@ -233,10 +222,7 @@ class Executor:
         )
 
         # Every stored action must have its original source state.
-        if (
-            len(target_state.path_actions)
-            != len(target_state.path_source_states)
-        ):
+        if len(target_state.path_actions) != len(target_state.path_source_states):
             raise ReplayError(
                 (
                     "Invalid replay path: path_actions and "
@@ -251,18 +237,12 @@ class Executor:
             )
 
         # Reset WebArena to its clean initial logged-in state.
-        initial_observation = self.adapter.reset(
-            self.task_config_path
-        )
+        initial_observation = self.adapter.reset(self.task_config_path)
 
-        if (
-            self.episode_trace is not None
-            and self.reset_trace_on_backtrack
-        ):
+        if self.episode_trace is not None and self.reset_trace_on_backtrack:
             self.episode_trace.reset()
             self.episode_trace.add_initial_state(
-                observation=initial_observation,
-                info=self.adapter.last_info
+                observation=initial_observation, info=self.adapter.last_info
             )
 
         current_state = self.state_observer.to_state(
@@ -273,9 +253,7 @@ class Executor:
         )
 
         replay_actions: list[GUIAction] = []
-        replay_action_records: list[
-            ActionHistoryRecord
-        ] = []
+        replay_action_records: list[ActionHistoryRecord] = []
         step_results: list[StepResult] = []
 
         for replay_index, (
@@ -290,10 +268,7 @@ class Executor:
         ):
             # Before executing this action, replay must have
             # reconstructed the same logical source state.
-            if (
-                current_state.state_id
-                != original_source_state.state_id
-            ):
+            if current_state.state_id != original_source_state.state_id:
                 raise ReplayError(
                     (
                         "Replay source-state mismatch at step "
@@ -351,7 +326,7 @@ class Executor:
             replay_actions.append(stored_action)
             replay_action_records.append(action_record)
             step_results.append(step_result)
-            
+
             self._record_episode_step(
                 action=stored_action,
                 step_result=step_result,
@@ -361,29 +336,15 @@ class Executor:
             current_state = self.state_observer.to_state(
                 observation=step_result.observation,
                 info=step_result.info,
-                path_actions=(
-                    target_state.path_actions[
-                        :replay_index
-                    ]
-                ),
-                path_source_states=(
-                    target_state.path_source_states[
-                        :replay_index
-                    ]
-                ),
+                path_actions=(target_state.path_actions[:replay_index]),
+                path_source_states=(target_state.path_source_states[:replay_index]),
             )
 
             # The successor of this action should equal the source
             # state of the next action. For the last action, it
             # should equal the requested backtracking target.
-            if replay_index < len(
-                target_state.path_source_states
-            ):
-                expected_state = (
-                    target_state.path_source_states[
-                        replay_index
-                    ]
-                )
+            if replay_index < len(target_state.path_source_states):
+                expected_state = target_state.path_source_states[replay_index]
             else:
                 expected_state = target_state
 
@@ -398,11 +359,8 @@ class Executor:
                     f"{difference * 100:.2f}%",
                 )
 
-                same_url = (
-                    current_state.url
-                    == expected_state.url
-                )
-                
+                same_url = current_state.url == expected_state.url
+
                 diff = difflib.unified_diff(
                     expected_state.canonical_text.splitlines(),
                     current_state.canonical_text.splitlines(),
@@ -420,9 +378,7 @@ class Executor:
                         "as approximately equivalent."
                     )
 
-                    current_state.state_id = (
-                        expected_state.state_id
-                    )
+                    current_state.state_id = expected_state.state_id
 
                 else:
                     raise ReplayError(
@@ -441,10 +397,7 @@ class Executor:
                         replayed_action_count=len(replay_actions),
                     )
 
-            if (
-                self.stop_replay_if_env_done
-                and step_result.done
-            ):
+            if self.stop_replay_if_env_done and step_result.done:
                 break
 
         # Final guarantee: replay must end at the requested state.
@@ -460,24 +413,16 @@ class Executor:
                 replayed_action_count=len(replay_actions),
             )
 
-        time_taken = (
-            time.perf_counter()
-            - start_time
-        )
+        time_taken = time.perf_counter() - start_time
 
-        print(
-            "Executor: Backtrack Replay execution time: "
-            f"{time_taken:.2f} seconds"
-        )
+        print("Executor: Backtrack Replay execution time: " f"{time_taken:.2f} seconds")
 
         return ExecutionResult(
             mode=ExecutionMode.BACKTRACK_REPLAY,
             decision=decision,
             state=current_state,
             executed_actions=tuple(replay_actions),
-            executed_action_records=tuple(
-                replay_action_records
-            ),
+            executed_action_records=tuple(replay_action_records),
             step_results=tuple(step_results),
             observation=current_state.raw_observation,
             info=current_state.metadata,
@@ -485,18 +430,14 @@ class Executor:
             terminated=self.adapter.terminated,
             truncated=self.adapter.truncated,
         )
-        
+
     @staticmethod
     def _state_difference_ratio(
         expected_state: GUIState,
         replay_state: GUIState,
     ) -> float:
-        expected_lines = (
-            expected_state.canonical_text.splitlines()
-        )
-        replay_lines = (
-            replay_state.canonical_text.splitlines()
-        )
+        expected_lines = expected_state.canonical_text.splitlines()
+        replay_lines = replay_state.canonical_text.splitlines()
 
         matcher = difflib.SequenceMatcher(
             None,
@@ -542,7 +483,7 @@ class Executor:
             truncated=step_result.truncated,
             info=step_result.info,
         )
-        
+
     def _execute_agent_action(
         self,
         action: GUIAction,
@@ -551,9 +492,7 @@ class Executor:
         element = None
 
         if action.element_id is not None:
-            element = state.elements.get(
-                int(action.element_id)
-            )
+            element = state.elements.get(int(action.element_id))
 
         browser_action = bind_action_to_browser(
             action=action,
@@ -563,24 +502,21 @@ class Executor:
         if (
             action.action_type == ActionTypes.TYPE
             and element is not None
-            and element.role.lower() in {
+            and element.role.lower()
+            in {
                 "textbox",
                 "searchbox",
             }
         ):
             if browser_action.element_id is None:
-                raise RuntimeError(
-                    "TYPE action has no browser element ID."
-                )
+                raise RuntimeError("TYPE action has no browser element ID.")
 
             print(
                 "Executor: Clearing existing text before TYPE:",
                 element.name,
             )
 
-            self.adapter.clear_text_field(
-                browser_action.element_id
-            )
+            self.adapter.clear_text_field(browser_action.element_id)
 
         if (
             action.action_type == ActionTypes.CLICK
@@ -601,19 +537,12 @@ class Executor:
             "Executor: Browser action:",
             browser_action.to_raw(),
         )
-        
-        if (
-            action.action_type
-            == ActionTypes.CLICK
-        ):
-            return self.adapter.execute_click(
-                browser_action.to_raw()
-            )
 
-        return self.adapter.execute_action(
-            browser_action.to_raw()
-        )
-            
+        if action.action_type == ActionTypes.CLICK:
+            return self.adapter.execute_click(browser_action.to_raw())
+
+        return self.adapter.execute_action(browser_action.to_raw())
+
     @staticmethod
     def _text_field_has_value(
         element,
@@ -625,10 +554,7 @@ class Executor:
             if child is None:
                 continue
 
-            if (
-                child.role.lower() == "statictext"
-                and child.name.strip()
-            ):
+            if child.role.lower() == "statictext" and child.name.strip():
                 return True
 
         return False

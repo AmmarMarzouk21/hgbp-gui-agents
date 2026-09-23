@@ -1,13 +1,10 @@
 import argparse
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 
 from hgbp_agent.config.run_config import WebArenaRunConfig
 
-DEFAULT_PIPELINE_CONFIG = (
-    Path(__file__).resolve().parent
-    / "pipeline.json"
-)
+DEFAULT_PIPELINE_CONFIG = Path(__file__).resolve().parent / "pipeline.json"
 
 
 def apply_cli_overrides(
@@ -16,120 +13,72 @@ def apply_cli_overrides(
 ) -> WebArenaRunConfig:
     llm = replace(
         base.llm,
-
-        client=(
-            args.llm_client
-            if args.llm_client is not None
-            else base.llm.client
-        ),
-
-        model=(
-            args.llm_model
-            if args.llm_model is not None
-            else base.llm.model
-        ),
-
+        client=(args.llm_client if args.llm_client is not None else base.llm.client),
+        model=(args.llm_model if args.llm_model is not None else base.llm.model),
         base_url=(
-            args.llm_base_url
-            if args.llm_base_url is not None
-            else base.llm.base_url
+            args.llm_base_url if args.llm_base_url is not None else base.llm.base_url
         ),
-
         api_key=(
-            args.llm_api_key
-            if args.llm_api_key is not None
-            else base.llm.api_key
+            args.llm_api_key if args.llm_api_key is not None else base.llm.api_key
         ),
-
         num_ctx=(
-            args.llm_num_ctx
-            if args.llm_num_ctx is not None
-            else base.llm.num_ctx
+            args.llm_num_ctx if args.llm_num_ctx is not None else base.llm.num_ctx
         ),
     )
 
     if args.use_planner is not None:
-        use_planner = (
-            args.use_planner
-        )
+        use_planner = args.use_planner
 
     elif args.plan_step is not None:
         use_planner = False
 
     else:
-        use_planner = (
-            base.use_planner
-        )
+        use_planner = base.use_planner
 
     plan_steps = (
-        tuple(args.plan_step)
-        if args.plan_step is not None
-        else base.plan_steps
+        tuple(args.plan_step) if args.plan_step is not None else base.plan_steps
     )
 
     config = replace(
         base,
-
         llm=llm,
-
         use_planner=use_planner,
         plan_steps=plan_steps,
-
         max_dfs_decisions=(
             args.max_decisions
             if args.max_decisions is not None
             else base.max_dfs_decisions
         ),
-
         webarena_root=(
             args.webarena_root.expanduser()
             if args.webarena_root is not None
             else base.webarena_root
         ),
-
-        headless=(
-            args.headless
-            if args.headless is not None
-            else base.headless
-        ),
-
+        headless=(args.headless if args.headless is not None else base.headless),
         current_viewport_only=(
             args.current_viewport_only
-            if args.current_viewport_only
-            is not None
+            if args.current_viewport_only is not None
             else base.current_viewport_only
         ),
-
         print_observations=(
             args.print_observations
-            if args.print_observations
-            is not None
+            if args.print_observations is not None
             else base.print_observations
         ),
-
         reset_docker_container=(
             args.reset_docker_container
-            if args.reset_docker_container
-            is not None
+            if args.reset_docker_container is not None
             else base.reset_docker_container
         ),
-
         reset_ui_state=(
             args.reset_ui_state
-            if args.reset_ui_state
-            is not None
+            if args.reset_ui_state is not None
             else base.reset_ui_state
         ),
     )
 
-    if (
-        not config.use_planner
-        and not config.plan_steps
-    ):
-        raise ValueError(
-            "use_planner is false, but "
-            "no plan_steps were provided."
-        )
+    if not config.use_planner and not config.plan_steps:
+        raise ValueError("use_planner is false, but " "no plan_steps were provided.")
 
     return config
 

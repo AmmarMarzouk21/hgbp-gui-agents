@@ -1,14 +1,15 @@
 from __future__ import annotations
-import re
-import time
-import subprocess
 
-from browser_env.utils import DetachedPage
 import json
+import re
+import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+
 from browser_env import ScriptBrowserEnv, create_id_based_action
+from browser_env.utils import DetachedPage
 from evaluation_harness.evaluators import evaluator_router
 
 
@@ -65,7 +66,7 @@ class WebArenaAdapter:
 
         with open(self.task_config_path, "r", encoding="utf-8") as file:
             self.task_config = json.load(file)
-            
+
         sites = self.task_config.get(
             "sites",
             [],
@@ -80,7 +81,9 @@ class WebArenaAdapter:
         self.terminated = False
         self.truncated = False
 
-        observation, info = self.env.reset(options={"config_file": self.task_config_path})
+        observation, info = self.env.reset(
+            options={"config_file": self.task_config_path}
+        )
 
         self.last_observation = observation
         self.last_info = info
@@ -168,18 +171,12 @@ class WebArenaAdapter:
         current task.
         """
         if self.task_config_path is None:
-            raise RuntimeError(
-                "Call reset before evaluating."
-            )
+            raise RuntimeError("Call reset before evaluating.")
 
-        evaluator = self.evaluator_factory(
-            self.task_config_path
-        )
+        evaluator = self.evaluator_factory(self.task_config_path)
 
         page = self.env.page
-        client = self.env.get_page_client(
-            page
-        )
+        client = self.env.get_page_client(page)
 
         score = evaluator(
             trajectory=trajectory,
@@ -189,17 +186,12 @@ class WebArenaAdapter:
         )
 
         return float(score)
-    
+
     def validate_success(
         self,
         trajectory: list[Any],
     ) -> bool:
-        return (
-            self.evaluate_success(
-                trajectory
-            )
-            == 1.0
-        )
+        return self.evaluate_success(trajectory) == 1.0
 
     def get_task_instruction(self) -> str:
         """
@@ -221,7 +213,7 @@ class WebArenaAdapter:
 
     def is_done(self) -> bool:
         return self.terminated or self.truncated
-    
+
     def execute_generic_click(
         self,
         target_name: str,
@@ -243,9 +235,7 @@ class WebArenaAdapter:
                 info=self.last_info,
             )
 
-        env_action = self.parse_action(
-            trace_action
-        )
+        env_action = self.parse_action(trace_action)
         label = target_name or ""
 
         # Remove literal escaped private-use icons.
@@ -270,9 +260,7 @@ class WebArenaAdapter:
         ).strip()
 
         if not label:
-            raise ValueError(
-                "Generic click target has no usable text."
-            )
+            raise ValueError("Generic click target has no usable text.")
 
         page = self.env.page
         success = False
@@ -307,15 +295,11 @@ class WebArenaAdapter:
             fail_error = str(exc)
 
         if self.env.sleep_after_execution > 0:
-            time.sleep(
-                self.env.sleep_after_execution
-            )
+            time.sleep(self.env.sleep_after_execution)
 
         # Obtain a fresh WebArena observation after the Playwright click.
         observation = self.env._get_obs()
-        observation_metadata = (
-            self.env._get_obs_metadata()
-        )
+        observation_metadata = self.env._get_obs_metadata()
 
         info = {
             "page": DetachedPage(
@@ -323,9 +307,7 @@ class WebArenaAdapter:
                 page.content(),
             ),
             "fail_error": fail_error,
-            "observation_metadata": (
-                observation_metadata
-            ),
+            "observation_metadata": (observation_metadata),
         }
 
         self.last_observation = observation
@@ -340,7 +322,7 @@ class WebArenaAdapter:
             truncated=self.truncated,
             info=info,
         )
-        
+
     def clear_text_field(
         self,
         element_id: str,
@@ -352,17 +334,13 @@ class WebArenaAdapter:
         page = self.env.page
 
         element_center = (
-            self.env.observation_handler
-            .action_processor
-            .get_element_center(element_id)
+            self.env.observation_handler.action_processor.get_element_center(element_id)
         )
 
         viewport = page.viewport_size
 
         if viewport is None:
-            raise RuntimeError(
-                "Browser viewport is unavailable."
-            )
+            raise RuntimeError("Browser viewport is unavailable.")
 
         page.mouse.click(
             element_center[0] * viewport["width"],
@@ -371,7 +349,7 @@ class WebArenaAdapter:
 
         page.keyboard.press("Control+A")
         page.keyboard.press("Backspace")
-        
+
     def _clear_shopping_admin_ui_state(self) -> None:
         """
         Clear Magento Admin's persisted grid/filter state. //TODO needs improvement
@@ -410,8 +388,7 @@ class WebArenaAdapter:
             ) from exc
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(
-                "Failed to clear Shopping Admin UI state. "
-                f"stderr: {exc.stderr}"
+                "Failed to clear Shopping Admin UI state. " f"stderr: {exc.stderr}"
             ) from exc
 
     def execute_click(
@@ -429,13 +406,9 @@ class WebArenaAdapter:
         """
         env_action = self.parse_action(action)
 
-        element_id = str(
-            env_action["element_id"]
-        )
+        element_id = str(env_action["element_id"])
 
-        if self._element_center_is_in_viewport(
-            element_id
-        ):
+        if self._element_center_is_in_viewport(element_id):
             return self.execute_action(action)
 
         print(
@@ -448,7 +421,6 @@ class WebArenaAdapter:
             element_id=element_id,
         )
 
-
     def _element_center_is_in_viewport(
         self,
         element_id: str,
@@ -457,9 +429,7 @@ class WebArenaAdapter:
         Return True when WebArena's coordinate click would land
         inside the current viewport.
         """
-        node_info = self._get_observation_node_info(
-            element_id
-        )
+        node_info = self._get_observation_node_info(element_id)
 
         if node_info is None:
             # Fall back to normal WebArena behavior if metadata
@@ -481,12 +451,7 @@ class WebArenaAdapter:
         if viewport is None:
             return True
 
-        return (
-            0 <= center_x < viewport["width"]
-            and
-            0 <= center_y < viewport["height"]
-        )
-
+        return 0 <= center_x < viewport["width"] and 0 <= center_y < viewport["height"]
 
     def _get_observation_node_info(
         self,
@@ -507,10 +472,7 @@ class WebArenaAdapter:
             {},
         )
 
-        return nodes.get(
-            str(element_id)
-        )
-
+        return nodes.get(str(element_id))
 
     def _execute_offscreen_click(
         self,
@@ -537,25 +499,17 @@ class WebArenaAdapter:
                 info=self.last_info,
             )
 
-        node_info = self._get_observation_node_info(
-            element_id
-        )
+        node_info = self._get_observation_node_info(element_id)
 
         if node_info is None:
             # Metadata unexpectedly unavailable.
             # Use the ordinary WebArena click.
-            return self.execute_action(
-                f"click [{element_id}]"
-            )
+            return self.execute_action(f"click [{element_id}]")
 
-        backend_id = node_info.get(
-            "backend_id"
-        )
+        backend_id = node_info.get("backend_id")
 
         if backend_id is None:
-            return self.execute_action(
-                f"click [{element_id}]"
-            )
+            return self.execute_action(f"click [{element_id}]")
 
         page = self.env.page
         client = self.env.get_page_client(page)
@@ -566,16 +520,10 @@ class WebArenaAdapter:
         try:
             resolved = client.send(
                 "DOM.resolveNode",
-                {
-                    "backendNodeId": int(
-                        backend_id
-                    )
-                },
+                {"backendNodeId": int(backend_id)},
             )
 
-            object_id = (
-                resolved["object"]["objectId"]
-            )
+            object_id = resolved["object"]["objectId"]
 
             result = client.send(
                 "Runtime.callFunctionOn",
@@ -591,13 +539,7 @@ class WebArenaAdapter:
             )
 
             if "exceptionDetails" in result:
-                raise RuntimeError(
-                    str(
-                        result[
-                            "exceptionDetails"
-                        ]
-                    )
-                )
+                raise RuntimeError(str(result["exceptionDetails"]))
 
             success = True
 
@@ -605,15 +547,11 @@ class WebArenaAdapter:
             fail_error = str(exc)
 
         if self.env.sleep_after_execution > 0:
-            time.sleep(
-                self.env.sleep_after_execution
-            )
+            time.sleep(self.env.sleep_after_execution)
 
         observation = self.env._get_obs()
 
-        observation_metadata = (
-            self.env._get_obs_metadata()
-        )
+        observation_metadata = self.env._get_obs_metadata()
 
         info = {
             "page": DetachedPage(
@@ -621,8 +559,7 @@ class WebArenaAdapter:
                 page.content(),
             ),
             "fail_error": fail_error,
-            "observation_metadata":
-                observation_metadata,
+            "observation_metadata": observation_metadata,
         }
 
         self.last_observation = observation
@@ -631,11 +568,9 @@ class WebArenaAdapter:
 
         return StepResult(
             observation=observation,
-
             # Important: keep the REAL WebArena action here,
             # not a custom dictionary.
             env_action=env_action,
-
             reward=self.last_reward,
             terminated=self.terminated,
             truncated=self.truncated,

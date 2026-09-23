@@ -1,5 +1,6 @@
 from urllib.parse import urlparse
 
+
 def format_current_url(
     url: str | None,
 ) -> str:

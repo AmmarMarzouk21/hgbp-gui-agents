@@ -36,8 +36,6 @@ def bind_action_to_browser(
     )
 
     if browser_raw == action.to_raw():
-        raise ValueError(
-            f"Could not bind element action: {action.to_raw()}"
-        )
+        raise ValueError(f"Could not bind element action: {action.to_raw()}")
 
     return GUIAction.from_raw(browser_raw)
