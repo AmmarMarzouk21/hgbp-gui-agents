@@ -34,6 +34,20 @@ class PlannerRunConfig:
 
 
 @dataclass(frozen=True)
+class TrackerRunConfig:
+    temperature: float = 0.0
+    top_p: float = 0.95
+    max_tokens: int = 3000
+    reasoning_effort: str = "medium"
+
+    max_current_observation_chars: int = 25000
+    max_previous_observation_chars: int = 8000
+    max_history_actions: int = 10
+    max_failed_paths: int = 3
+    max_guidance_notes: int = 3
+
+
+@dataclass(frozen=True)
 class CompletionDetectorRunConfig:
     temperature: float = 0.0
     top_p: float = 0.95
@@ -124,6 +138,10 @@ class WebArenaRunConfig:
     completion_detector: CompletionDetectorRunConfig = field(
         default_factory=CompletionDetectorRunConfig
     )
+    
+    tracker: TrackerRunConfig = field(
+        default_factory=TrackerRunConfig
+    )
 
     action_generator: ActionGeneratorRunConfig = field(
         default_factory=ActionGeneratorRunConfig
@@ -177,7 +195,7 @@ def load_run_config(
         data = json.load(file)
 
     if not isinstance(data, dict):
-        raise ValueError("Run config must be a JSON object: " f"{path}")
+        raise TypeError("Run config must be a JSON object: " f"{path}")
 
     return run_config_from_mapping(data)
 
@@ -189,6 +207,7 @@ def run_config_from_mapping(
         "llm",
         "planner",
         "completion_detector",
+        "tracker",
         "action_generator",
         "valid_actions",
         "state_observer",
@@ -225,6 +244,12 @@ def run_config_from_mapping(
         data=data,
         name="planner",
         config_type=PlannerRunConfig,
+    )
+    
+    tracker = _build_section(
+        data=data,
+        name="tracker",
+        config_type=TrackerRunConfig,
     )
 
     completion_detector = _build_section(
@@ -279,7 +304,7 @@ def run_config_from_mapping(
         raw_webarena_root,
         str,
     ):
-        raise ValueError("webarena_root must be a string.")
+        raise TypeError("webarena_root must be a string.")
 
     observation_type = data.get(
         "observation_type",
@@ -290,7 +315,7 @@ def run_config_from_mapping(
         observation_type,
         str,
     ):
-        raise ValueError("observation_type must be a string.")
+        raise TypeError("observation_type must be a string.")
 
     viewport_width = _read_positive_int(
         data,
@@ -315,6 +340,7 @@ def run_config_from_mapping(
     return WebArenaRunConfig(
         llm=llm,
         planner=planner,
+        tracker=tracker,
         completion_detector=completion_detector,
         action_generator=action_generator,
         valid_actions=valid_actions,
@@ -368,7 +394,7 @@ def _build_section(
     )
 
     if not isinstance(raw, dict):
-        raise ValueError(f"{name!r} must be an object.")
+        raise TypeError(f"{name!r} must be an object.")
 
     try:
         return config_type(**raw)
@@ -386,7 +412,7 @@ def _build_valid_actions_config(
     )
 
     if not isinstance(raw, dict):
-        raise ValueError("'valid_actions' must be " "an object.")
+        raise TypeError("'valid_actions' must be " "an object.")
 
     values = dict(raw)
 
@@ -426,10 +452,10 @@ def _read_plan_steps(
         return None
 
     if not isinstance(value, list):
-        raise ValueError("plan_steps must be null " "or a list of strings.")
+        raise TypeError("plan_steps must be null " "or a list of strings.")
 
     if not all(isinstance(step, str) for step in value):
-        raise ValueError("Every plan step must be " "a string.")
+        raise TypeError("Every plan step must be " "a string.")
 
     steps = tuple(step.strip() for step in value if step.strip())
 
@@ -451,7 +477,7 @@ def _read_bool(
         value,
         bool,
     ):
-        raise ValueError(f"{name!r} must be boolean.")
+        raise TypeError(f"{name!r} must be boolean.")
 
     return value
 

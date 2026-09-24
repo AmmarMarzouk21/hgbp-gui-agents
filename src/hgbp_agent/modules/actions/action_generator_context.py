@@ -6,7 +6,9 @@ from hgbp_agent.modules.actions.gui_action import GUIAction
 from hgbp_agent.modules.memory.failure_memory import FailedPathRecord
 from hgbp_agent.modules.planning.task_plan import TaskPlan
 from hgbp_agent.modules.state.gui_state import GUIState
-
+from hgbp_agent.modules.tracking.tracker import (
+        TrackerResult,
+    )
 
 @dataclass(frozen=True)
 class ActionHistoryRecord:
@@ -77,7 +79,7 @@ class ActionGenerationContext:
 
     task_instruction: str
     current_state: GUIState
-
+    tracker_result: TrackerResult | None = None
     all_actions: tuple[GUIAction, ...] = ()
     action_history: tuple[ActionHistoryRecord, ...] = ()
     observation_history: tuple[str, ...] = ()
@@ -130,3 +132,9 @@ class ActionGenerationContext:
                 chunks.append("... (Rest of observation truncated due to length limit)")
 
         return "\n\n".join(chunks)
+
+    def tracker_text(self) -> str:
+        if self.tracker_result is None:
+            return "No tracker memory available."
+
+        return self.tracker_result.as_text()

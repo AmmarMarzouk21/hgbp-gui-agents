@@ -45,7 +45,11 @@ from hgbp_agent.modules.planning.planner import LLMPlanner
 from hgbp_agent.modules.planning.task_plan import TaskPlan
 from hgbp_agent.modules.state.gui_state import GUIState
 from hgbp_agent.modules.state.state_observer import StateObserver
-
+from hgbp_agent.modules.tracking.tracker import (
+    TrackerContext,
+    TrackerProtocol,
+    TrackerResult,
+)
 
 @dataclass(frozen=True)
 class PipelineRunConfig:
@@ -145,6 +149,7 @@ def build_action_generation_context(
     execution_memory: ExecutionMemory,
     controller: OnlineDFSController,
     plan: TaskPlan,
+    tracker_result: TrackerResult | None,
 ) -> ActionGenerationContext:
     return ActionGenerationContext(
         task_instruction=task_instruction,
@@ -156,6 +161,7 @@ def build_action_generation_context(
         ),
         plan=plan,
         failed_paths=tuple(controller.failure_memory.failed_paths),
+        tracker_result=tracker_result,
     )
 
 
@@ -222,12 +228,66 @@ def update_execution_memory(
 
     raise ValueError(f"Unknown execution mode: " f"{execution_result.mode}")
 
+def previous_distinct_observation(
+    *,
+    execution_memory: ExecutionMemory,
+    current_state: GUIState,
+) -> str | None:
+    current_observation = (
+        current_state.observation_text.strip()
+    )
+
+    for observation in reversed(
+        execution_memory.observation_history()
+    ):
+        candidate = observation.strip()
+
+        if not candidate:
+            continue
+
+        if candidate == current_observation:
+            continue
+
+        return candidate
+
+    return None
+
+def build_tracker_context(
+    *,
+    task_instruction: str,
+    state: GUIState,
+    execution_memory: ExecutionMemory,
+    controller: OnlineDFSController,
+    plan: TaskPlan,
+    previous_result: TrackerResult | None,
+    last_event: str,
+) -> TrackerContext:
+    return TrackerContext(
+        task_instruction=task_instruction,
+        current_state=state,
+        previous_result=previous_result,
+        action_history=(
+            execution_memory.semantic_action_history()
+        ),
+        failed_paths=tuple(
+            controller.failure_memory.failed_paths
+        ),
+        previous_observation=(
+            previous_distinct_observation(
+                execution_memory=execution_memory,
+                current_state=state,
+            )
+        ),
+        plan=plan,
+        last_event=last_event,
+    )
 
 def run_pipeline(
     *,
     env: ScriptBrowserEnv,
     config: PipelineRunConfig,
     planner: LLMPlanner,
+    tracker: TrackerProtocol,
     completion_detector: CompletionDetectorProtocol,
     action_generator: ActionGeneratorProtocol,
     plan: TaskPlan | None = None,
@@ -250,7 +310,6 @@ def run_pipeline(
     install_webarena_local_judges(planner.llm_client)
 
     controller = OnlineDFSController(
-        completion_detector=completion_detector,
         action_generator=action_generator,
     )
 
@@ -293,6 +352,10 @@ def run_pipeline(
         print("TASK:", config.task_instruction)
         print("Generated Plan:")
         print(plan.as_text())
+        
+        tracker_result: TrackerResult | None = None
+        last_completion_result: CompletionResult | None = None
+        last_event = "initial"
 
         for decision_index in range(1, config.max_dfs_decisions + 1):
             print("=" * 100)
@@ -301,27 +364,67 @@ def run_pipeline(
 
             if config.print_observations:
                 print("Current Observation:", state.observation_text)
-
+                
             completion_context = build_completion_context(
                 task_instruction=config.task_instruction,
                 state=state,
                 execution_memory=execution_memory,
-                last_completion_result=controller.last_completion_result,
+                last_completion_result=last_completion_result,
                 plan=plan,
             )
 
-            action_generation_context = build_action_generation_context(
-                task_instruction=config.task_instruction,
-                state=state,
-                execution_memory=execution_memory,
-                controller=controller,
-                plan=plan,
+            print("Calling Completion Detector...")
+
+            completion_result = completion_detector.detect(
+                completion_context
             )
+
+            last_completion_result = completion_result
+
+            print(
+                "Completion Detector Result:",
+                completion_result,
+            )
+
+            action_generation_context = None
+
+            if not completion_result.is_complete:
+                print("Calling Tracker...")
+
+                tracker_context = build_tracker_context(
+                    task_instruction=config.task_instruction,
+                    state=state,
+                    execution_memory=execution_memory,
+                    controller=controller,
+                    plan=plan,
+                    previous_result=tracker_result,
+                    last_event=last_event,
+                )
+
+                tracker_result = tracker.track(
+                    tracker_context
+                )
+
+                print(
+                    "Tracker Result:",
+                    tracker_result,
+                )
+
+                action_generation_context = (
+                    build_action_generation_context(
+                        task_instruction=config.task_instruction,
+                        state=state,
+                        execution_memory=execution_memory,
+                        controller=controller,
+                        plan=plan,
+                        tracker_result=tracker_result,
+                    )
+                )
 
             print("Calling DFS Controller...")
             decision = controller.next_decision(
                 state=state,
-                completion_context=completion_context,
+                completion_result=completion_result,
                 action_generator_context=action_generation_context,
             )
             record_backtrack_decision(
@@ -543,6 +646,7 @@ def run_pipeline(
                 execution_result=execution_result,
             )
             state = execution_result.state
+            last_event = execution_result.mode.value
 
             if execution_result.done:
                 finalize_agent_metrics(

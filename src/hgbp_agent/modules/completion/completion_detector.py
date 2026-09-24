@@ -200,7 +200,7 @@ class LLMCompletionDetector:
         raw_is_complete = data.get("is_complete")
 
         if not isinstance(raw_is_complete, bool):
-            raise ValueError(
+            raise TypeError(
                 "Completion response field 'is_complete' " "must be a JSON boolean."
             )
 
@@ -264,7 +264,7 @@ class LLMCompletionDetector:
             parsed = json.loads(match.group(0))
 
         if not isinstance(parsed, dict):
-            raise ValueError("Completion response must be a JSON object: " f"{text}")
+            raise TypeError("Completion response must be a JSON object: " f"{text}")
 
         return parsed
 

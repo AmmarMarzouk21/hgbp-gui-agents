@@ -277,7 +277,7 @@ class LLMPlanner:
         raw_substeps = data.get("substeps")
 
         if not isinstance(raw_substeps, list):
-            raise ValueError(
+            raise TypeError(
                 "Planner response missing list field " f"'substeps': {response}"
             )
 
@@ -330,7 +330,7 @@ class LLMPlanner:
             parsed = json.loads(match.group(0))
 
         if not isinstance(parsed, dict):
-            raise ValueError("Planner JSON response must be " f"an object: {text}")
+            raise TypeError("Planner JSON response must be " f"an object: {text}")
 
         return parsed
 

@@ -15,11 +15,8 @@ from hgbp_agent.modules.actions.semantic_action_rebinder import (
     normalize_element_text,
     rebind_action,
 )
-from hgbp_agent.modules.completion.completion_context import CompletionContext
 from hgbp_agent.modules.completion.completion_detector import (
-    CompletionDetectorProtocol,
     CompletionResult,
-    LLMCompletionDetector,
 )
 from hgbp_agent.modules.memory.failure_memory import FailureMemory
 from hgbp_agent.modules.memory.state_memory import StateMemory
@@ -98,14 +95,11 @@ class OnlineDFSController:
         result[(state_id, action)] = next_state_id
         untried[state_id] = actions not tried yet
         unbacktracked[state_id] = previous states to return to
-    - ask completion detector whether current state is goal
+    - consume the externally computed completion result
     - ask action generator for available actions in a new state
     - decide whether to explore, backtrack, succeed, or fail
     """
 
-    completion_detector: CompletionDetectorProtocol = field(
-        default_factory=LLMCompletionDetector
-    )
     action_generator: ActionGeneratorProtocol = field(
         default_factory=LLMActionGenerator
     )
@@ -126,7 +120,6 @@ class OnlineDFSController:
     step_count: int = 0
     backtrack_count: int = 0
 
-    last_completion_result: CompletionResult | None = None
 
     def reset(self) -> None:
         self.result.clear()
@@ -146,8 +139,8 @@ class OnlineDFSController:
     def next_decision(
         self,
         state: GUIState,
-        completion_context: CompletionContext,
-        action_generator_context: ActionGenerationContext,
+        completion_result: CompletionResult,
+        action_generator_context: ActionGenerationContext | None,
     ) -> DFSDecision:
         """
         Main controller call.
@@ -170,16 +163,16 @@ class OnlineDFSController:
         self.state_memory.add(state)
         self._record_arrival(state)
 
-        print("Controller: Called completion detector...")
-        completion_result = self.completion_detector.detect(completion_context)
-        self.last_completion_result = completion_result
-        print("Controller: Completion Detector Result: ", completion_result)
-
         if completion_result.is_complete:
             return self._done_success(
                 state=state,
                 reason=("goal state reached: " f"{completion_result.reason}"),
                 final_answer=completion_result.final_answer,
+            )
+        if action_generator_context is None:
+            raise ValueError(
+                "action_generator_context is required "
+                "when the task is incomplete."
             )
 
         if state.state_id not in self.untried:

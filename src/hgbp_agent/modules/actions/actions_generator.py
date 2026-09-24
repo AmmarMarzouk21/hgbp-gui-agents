@@ -5,21 +5,21 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
-from hgbp_agent.modules.actions.action_generator_context import ActionGenerationContext
-from hgbp_agent.modules.actions.gui_action import ActionTypes, GUIAction
-from hgbp_agent.modules.actions.valid_actions import ValidActions
 from hgbp_agent.llm.llm_client import (
     LLMClientProtocol,
     OllamaNativeLLMClient,
 )
-from hgbp_agent.modules.memory.failure_memory import FailedPathRecord
-from hgbp_agent.modules.state.gui_state import GUIElement, GUIState
-from hgbp_agent.utils.constants import TYPING_MAX_LENGTH
-from hgbp_agent.utils.helper_functions import format_current_url
+from hgbp_agent.modules.actions.action_generator_context import ActionGenerationContext
 from hgbp_agent.modules.actions.element_context import (
     action_context_keywords,
     element_text,
 )
+from hgbp_agent.modules.actions.gui_action import ActionTypes, GUIAction
+from hgbp_agent.modules.actions.valid_actions import ValidActions
+from hgbp_agent.modules.memory.failure_memory import FailedPathRecord
+from hgbp_agent.modules.state.gui_state import GUIElement, GUIState
+from hgbp_agent.utils.constants import TYPING_MAX_LENGTH
+from hgbp_agent.utils.helper_functions import format_current_url
 
 
 class ActionGeneratorProtocol(Protocol):
@@ -240,6 +240,11 @@ class LLMActionGenerator:
             "Use previous observations together with trajectory actions and the current "
             "observation to infer state changes and task progress; do not reason from "
             "the current observation in isolation. "
+            "Use the tracker memory as compact supporting context about previous "
+            "progress, discovered facts, ineffective behavior, and the current "
+            "high-level objective. "
+            "The tracker may be imperfect, so the original task and current GUI "
+            "observation always take precedence. "
             "Keep only actions related to the current state and the current step, not full expected trajectory. "
             "Sort the output candidates according to most promising. "
             "The plan is supporting context only and must not override the task. "
@@ -267,6 +272,9 @@ class LLMActionGenerator:
         
         Initial possible planned Subtasks:
         {context.plan_text()}
+        
+        Tracker Memory:
+        {context.tracker_text()}
 
         Current URL Path:
         {format_current_url(context.current_state.url)}
@@ -683,7 +691,7 @@ class LLMActionGenerator:
             parsed = json.loads(match.group(0))
 
         if not isinstance(parsed, dict):
-            raise ValueError(
+            raise TypeError(
                 f"Action-generator response must be a JSON object: {text}"
             )
 
@@ -828,6 +836,8 @@ Rules:
 - Use Previous Observations to understand the current state and avoid repeating failed actions.
 - Use Previous Observations and trajectory actions to understand the context you came from and the progress already made.
 - Use previous observations and trajectory actions to infer task progress.
+- Use the tracker memory as compact supporting context about previous progress, 
+  discovered facts, ineffective behavior, and the current high-level objective. 
 - Do not repeat an operation whose intended effect is already visible in the current state.
 - If a previous action produced an incorrect or unexpected GUI result,
   do not copy its value merely because it appears in the trajectory.

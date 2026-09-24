@@ -53,6 +53,9 @@ from hgbp_agent.modules.planning.task_plan import (
     PlanStep,
     TaskPlan,
 )
+from hgbp_agent.modules.tracking.tracker import (
+    LLMTracker,
+)
 from hgbp_agent.pipeline_runner import (
     PipelineRunConfig,
     PipelineRunResult,
@@ -126,6 +129,11 @@ def run_webarena_task(
             llm_client=llm_client,
             **asdict(config.planner),
         )
+        
+        tracker = LLMTracker(
+            llm_client=llm_client,
+            **asdict(config.tracker),
+        )
 
         completion_detector = LLMCompletionDetector(
             llm_client=llm_client,
@@ -159,6 +167,7 @@ def run_webarena_task(
             ),
             plan=plan,
             planner=planner,
+            tracker=tracker,
             completion_detector=completion_detector,
             action_generator=action_generator,
         )
