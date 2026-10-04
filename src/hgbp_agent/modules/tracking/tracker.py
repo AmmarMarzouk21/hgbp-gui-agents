@@ -4,7 +4,6 @@ import json
 import re
 import textwrap
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import TYPE_CHECKING, Protocol
 
 from hgbp_agent.llm.llm_client import (
@@ -24,34 +23,34 @@ if TYPE_CHECKING:
     )
 
 
-class TrajectoryStatus(str, Enum):
-    PROGRESSING = "progressing"
-    STALLED = "stalled"
-    RECOVERING = "recovering"
-    UNCERTAIN = "uncertain"
+@dataclass(frozen=True)
+class TrackerTransition:
+    previous_state: GUIState
+    action: ActionHistoryRecord
+    resulting_state: GUIState
 
 
 @dataclass(frozen=True)
 class TrackerResult:
-    progress_summary: str
+    overall_assessment: str
+    recent_assessment: str
     current_situation: str
     next_objective: str
-    guidance_notes: tuple[str, ...]
-    trajectory_status: TrajectoryStatus
+    lessons: tuple[str, ...]
 
     def as_text(self) -> str:
-        notes = (
-            "\n".join(f"- {note}" for note in self.guidance_notes)
-            if self.guidance_notes
+        lessons = (
+            "\n".join(f"- {lesson}" for lesson in self.lessons)
+            if self.lessons
             else "None."
         )
 
         return (
-            f"Progress: {self.progress_summary}\n"
+            f"Overall search assessment: {self.overall_assessment}\n"
+            f"Recent trajectory assessment: {self.recent_assessment}\n"
             f"Current situation: {self.current_situation}\n"
             f"Next objective: {self.next_objective}\n"
-            f"Trajectory status: {self.trajectory_status.value}\n"
-            f"Guidance notes:\n{notes}"
+            f"Learned lessons:\n{lessons}"
         )
 
 
@@ -60,19 +59,19 @@ class TrackerContext:
     task_instruction: str
     current_state: GUIState
 
+    current_path_history: tuple[ActionHistoryRecord, ...] = ()
+    recent_transitions: tuple[TrackerTransition, ...] = ()
     previous_result: TrackerResult | None = None
 
-    action_history: tuple[ActionHistoryRecord, ...] = ()
     failed_paths: tuple[FailedPathRecord, ...] = ()
-
-    previous_observation: str | None = None
-
     plan: TaskPlan | None = None
 
-    last_event: str = "initial"
+    update_reason: str = "periodic"
 
 
 class TrackerProtocol(Protocol):
+    update_interval_actions: int
+
     def track(
         self,
         context: TrackerContext,
@@ -88,11 +87,12 @@ class LLMTracker:
     max_tokens: int = 3000
     reasoning_effort: str = "low"
 
+    update_interval_actions: int = "medium"
+
+    max_observation_chars_per_transition: int = 15000
     max_current_observation_chars: int = 25000
-    max_previous_observation_chars: int = 8000
-    max_history_actions: int = 10
-    max_failed_paths: int = 3
-    max_guidance_notes: int = 3
+    max_failed_paths: int = 10
+    max_lessons: int = 3
 
     def track(
         self,
@@ -117,7 +117,11 @@ class LLMTracker:
         try:
             return self._parse_response(response)
 
-        except ValueError as exc:
+        except (
+            ValueError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
             print(
                 "Could not parse tracker response:",
                 exc,
@@ -127,31 +131,74 @@ class LLMTracker:
 
     def _system_prompt(self) -> str:
         return (
-            "You are the trajectory tracker of a GUI agent. "
-            "You observe task execution from a high level and maintain a "
-            "compact persistent understanding of what has happened. "
+            "You are the trajectory tracker and critic of a GUI search agent. "
+            "Your role is to maintain an evidence-based understanding of both "
+            "the overall search and the most recent execution behavior. "
+
             "The original task is the primary objective. "
-            "The initial plan is only a possible strategy and may be "
-            "wrong, incomplete, vague, or outdated. Do not track plan-step "
-            "completion and do not assume the plan must be followed. "
-            "Use the current GUI observation as the primary evidence for "
-            "what is currently true. "
-            "Use the previous tracker result as memory, not as ground truth. "
-            "Update, correct, compress, or remove old information when new "
-            "evidence contradicts it. "
-            "Preserve useful lessons learned earlier even after backtracking, "
-            "but never claim that changes from an abandoned branch are still "
-            "present in the current GUI. "
-            "Notice repeated or ineffective behavior when supported by the "
-            "trajectory, such as repeated actions with no useful effect, "
-            "repeated invalid inputs, repeated unsuccessful search strategies, "
-            "oscillation, or returning to known dead ends. "
-            "Give concise guidance that can help another module avoid repeating "
-            "such mistakes. "
-            "Do not choose a concrete GUI action, element ID, click, type, or "
-            "browser command. "
+            "The initial plan is advisory only and may be incomplete, wrong, "
+            "or outdated. Task alignment always takes priority over plan alignment. "
+
+            "Analyze the search at two levels. "
+
+            "FIRST, assess the overall search. "
+            "Use the current logical DFS path, previously abandoned or failed "
+            "branches, previous tracker memory, the current GUI, and the original "
+            "task together. The abandoned branches are important parts of the "
+            "search history even though they are no longer the current path. "
+            "Use them to understand what has already been explored, what approaches "
+            "were ineffective, and how the search as a whole has developed. "
+
+            "For the overall assessment, determine whether the explored search "
+            "is genuinely moving toward satisfying the original task. "
+            "Notice important gaps such as overly narrow exploration, repeatedly "
+            "pursuing the same unsuccessful idea, solving only part of the task, "
+            "using a scope that does not match the task, or working on a page "
+            "whose visible information cannot yet provide what the task requires. "
+
+            "SECOND, assess the recent detailed transitions. "
+            "Use the before-action-after transitions to determine what the latest "
+            "actions actually changed, whether their intended effects were observed, "
+            "and whether recent behavior is progressing toward the task, stalled, "
+            "regressing, or drifting away from it. Also note whether the recent "
+            "behavior follows the advisory plan, but do not assume following the "
+            "plan means useful progress. "
+
+            "Focus strictly on observed evidence. Determine what actually changed, "
+            "what useful facts were learned, what previous beliefs were contradicted, "
+            "what is currently true, and what remains unresolved. "
+
+            "Compare the GUI state before and after each recent action. "
+            "Distinguish between changing a UI control and actually applying, "
+            "submitting, refreshing, or otherwise causing its downstream effect. "
+            "A changed form field does not prove that displayed data was updated. "
+
+            "When the effect or meaning of an action is ambiguous, explicitly "
+            "treat it as unresolved rather than inventing a causal explanation. "
+
+            "The previous tracker result is memory, not ground truth. "
+            "Correct or discard previous beliefs when new evidence contradicts them. "
+
+            "A failed attempt proves only that the attempted approach did not work "
+            "as intended. It does NOT prove which alternative will work. "
+
+            "Lessons must be durable and supported by observed action-result evidence. "
+            "Do not invent input formats, workflows, website behavior, filter semantics, "
+            "or strategies that have not been demonstrated. "
+
+            "After backtracking, distinguish between the current recovered GUI state "
+            "and knowledge learned from abandoned branches. Do not treat abandoned "
+            "branch state as currently true. "
+
+            "Do not choose concrete GUI actions. "
+            "Do not mention element IDs. "
+            "Do not tell the agent to click or type something. "
             "Do not decide whether the overall task is complete. "
             "Do not decide to backtrack or replan. "
+
+            "The next objective must describe one desired high-level outcome, "
+            "not a concrete GUI action sequence. "
+
             "Return JSON only."
         )
 
@@ -159,21 +206,8 @@ class LLMTracker:
         self,
         context: TrackerContext,
     ) -> str:
-        current_observation = self._truncate(
-            context.current_state.observation_text,
-            self.max_current_observation_chars,
-        )
-
-        previous_observation = (
-            self._truncate(
-                context.previous_observation,
-                self.max_previous_observation_chars,
-            )
-            if context.previous_observation
-            else "No distinct previous observation available."
-        )
-
-        return textwrap.dedent(f"""
+        return textwrap.dedent(
+            f"""
             Original task:
             {context.task_instruction}
 
@@ -183,66 +217,134 @@ class LLMTracker:
             Previous tracker memory:
             {self._format_previous_result(context.previous_result)}
 
-            Last execution event:
-            {context.last_event}
+            Tracker update reason:
+            {context.update_reason}
 
-            Current URL:
-            {format_current_url(context.current_state.url)}
+            Current logical DFS path:
+            {self._format_action_history(context.current_path_history)}
 
-            Current page title:
-            {context.current_state.title}
-
-            Recent actions on the current logical trajectory:
-            {self._format_actions(context.action_history)}
-
-            Recently failed or abandoned branches:
+            Previously abandoned or failed DFS branches:
+            These branches are important parts of the explored search history.
+            Consider them together with the current logical path when assessing
+            the search as a whole.
             {self._format_failed_paths(context.failed_paths)}
 
-            Previous distinct observation:
-            {previous_observation}
+            Recent detailed before-action-after transitions:
+            {self._format_transitions(context.recent_transitions)}
 
-            Current observation:
-            {current_observation}
+            Current GUI state:
 
-            Update the compact trajectory memory.
+            URL:
+            {format_current_url(context.current_state.url)}
 
-            Fields:
-            - progress_summary:
-              Briefly summarize useful progress or knowledge gained so far.
-              Do not claim that abandoned GUI changes are still currently active.
+            Title:
+            {context.current_state.title}
 
-            - current_situation:
-              Describe what is important about the current GUI state right now.
+            Observation:
+            {self._truncate(
+                context.current_state.observation_text,
+                self.max_current_observation_chars,
+            )}
 
-            - next_objective:
-              State the next high-level objective that would move the original
-              task forward. Describe an outcome, not a concrete GUI action.
+            Update the persistent trajectory memory.
 
-            - guidance_notes:
-              At most {self.max_guidance_notes} short useful lessons or warnings.
-              Include only information likely to help future action selection.
-              Prefer evidence-backed lessons such as an input format that worked,
-              an approach that repeatedly failed, or behavior that should not be
-              repeated. Remove stale or irrelevant notes.
-
-            - trajectory_status:
-              "progressing" when useful progress is being made.
-              "stalled" when recent behavior is repetitive or ineffective.
-              "recovering" when the agent has just returned from a failed branch
-              or is re-establishing useful progress after backtracking.
-              "uncertain" when the evidence is insufficient.
-
-            Return JSON only using this exact schema:
+            Return:
             {{
-              "progress_summary": "short summary",
-              "current_situation": "short description",
-              "next_objective": "short high-level objective",
-              "guidance_notes": [
-                "short useful note"
-              ],
-              "trajectory_status": "progressing"
+            "overall_assessment":
+                "evidence-based assessment of the explored search as a whole, "
+                "including whether it is aligned with the original task and any "
+                "important global gap, narrow scope, repeated failed direction, "
+                "or mismatch between the current approach and what the task requires",
+
+            "recent_assessment":
+                "assessment of the latest detailed transitions: what they actually "
+                "changed and whether they made useful progress, stalled, regressed, "
+                "or drifted away from the task and advisory plan",
+
+            "current_situation":
+                "what is important and currently true in the GUI",
+
+            "next_objective":
+                "one high-level outcome still needed to make progress toward "
+                "the original task",
+
+            "lessons": [
+                "short durable evidence-backed lesson learned from observed behavior"
+            ]
             }}
-            """).strip()
+
+            Rules:
+            - Maximum {self.max_lessons} lessons.
+            - The overall assessment must consider both the current logical path
+            and the abandoned/failed branches.
+            - Judge progress primarily against the original task.
+            - The initial plan is only advisory.
+            - Recent assessment must focus on the actual observed effects of the
+            recent before-action-after transitions.
+            - Point out when recent actions are locally successful but the overall
+            approach is still insufficient for the task.
+            - Point out task-scope mismatches supported by evidence, such as a
+            narrow time range when the task requires a whole-history result.
+            - Point out when the visible page or data does not yet contain the
+            dimension or information required by the task.
+            - Lessons describe only demonstrated facts or failed/successful attempts.
+            - Do not turn ambiguity into a factual rule.
+            - Do not guess which untried alternative will work.
+            - next_objective must not specify clicks, element IDs, or exact
+            action sequences.
+            """
+    ).strip()
+
+    def _format_transitions(
+        self,
+        transitions: tuple[TrackerTransition, ...],
+    ) -> str:
+        if not transitions:
+            return (
+                "No new exploration transitions since " "the previous tracker update."
+            )
+
+        chunks: list[str] = []
+
+        for index, transition in enumerate(
+            transitions,
+            start=1,
+        ):
+            previous_state = transition.previous_state
+            resulting_state = transition.resulting_state
+
+            chunks.append(
+                f"Transition {index}:\n"
+                f"Before action:\n"
+                f"Title: {previous_state.title}\n"
+                f"URL: {format_current_url(previous_state.url)}\n"
+                f"Observation:\n"
+                f"{self._truncate(previous_state.observation_text,self.max_observation_chars_per_transition,)}\n\n"
+                f"Action:\n"
+                f"{transition.action.as_text()}\n\n"
+                f"After action:\n"
+                f"Title: {resulting_state.title}\n"
+                f"URL: {format_current_url(resulting_state.url)}\n"
+                f"Observation:\n"
+                f"{self._truncate(resulting_state.observation_text,self.max_observation_chars_per_transition,)}"
+            )
+
+        return "\n\n".join(chunks)
+
+    def _format_action_history(
+        self,
+        actions: tuple[ActionHistoryRecord, ...],
+    ) -> str:
+        if not actions:
+            return "No actions recorded yet."
+
+        return "\n".join(
+            f"{index}. {action.as_text()}"
+            for index, action in enumerate(
+                actions,
+                start=1,
+            )
+        )
 
     def _format_previous_result(
         self,
@@ -262,23 +364,6 @@ class LLMTracker:
 
         return plan.as_text()
 
-    def _format_actions(
-        self,
-        action_history: tuple[ActionHistoryRecord, ...],
-    ) -> str:
-        recent = action_history[-self.max_history_actions :]
-
-        if not recent:
-            return "No actions executed yet."
-
-        return "\n".join(
-            f"{index}. {record.as_text()}"
-            for index, record in enumerate(
-                recent,
-                start=1,
-            )
-        )
-
     def _format_failed_paths(
         self,
         failed_paths: tuple[FailedPathRecord, ...],
@@ -286,7 +371,7 @@ class LLMTracker:
         recent = failed_paths[-self.max_failed_paths :]
 
         if not recent:
-            return "No failed branches recorded yet."
+            return "No abandoned branches recorded."
 
         chunks: list[str] = []
 
@@ -301,7 +386,7 @@ class LLMTracker:
                     f"  - {description}" for description in descriptions
                 )
             else:
-                actions = "  - No semantic actions recorded."
+                actions = "  - No semantic branch actions recorded."
 
             chunks.append(f"{index}. Reason: {record.reason}\n" f"{actions}")
 
@@ -313,10 +398,16 @@ class LLMTracker:
     ) -> TrackerResult:
         data = self._parse_json(response)
 
-        progress_summary = self._required_string(
+        overall_assessment = self._required_string(
             data,
-            "progress_summary",
-            max_chars=600,
+            "overall_assessment",
+            max_chars=900,
+        )
+
+        recent_assessment = self._required_string(
+            data,
+            "recent_assessment",
+            max_chars=900,
         )
 
         current_situation = self._required_string(
@@ -331,44 +422,37 @@ class LLMTracker:
             max_chars=400,
         )
 
-        raw_status = data.get("trajectory_status")
-
-        try:
-            trajectory_status = TrajectoryStatus(str(raw_status).strip().lower())
-        except ValueError:
-            trajectory_status = TrajectoryStatus.UNCERTAIN
-
-        raw_notes = data.get(
-            "guidance_notes",
+        raw_lessons = data.get(
+            "lessons",
             [],
         )
 
-        guidance_notes: list[str] = []
+        lessons: list[str] = []
 
-        if isinstance(raw_notes, list):
-            for note in raw_notes:
-                if not isinstance(note, str):
+        if isinstance(raw_lessons, list):
+            for lesson in raw_lessons:
+                if not isinstance(lesson, str):
                     continue
 
                 cleaned = self._clean_text(
-                    note,
+                    lesson,
                     max_chars=300,
                 )
 
                 if not cleaned:
                     continue
 
-                guidance_notes.append(cleaned)
+                lessons.append(cleaned)
 
-                if len(guidance_notes) >= self.max_guidance_notes:
+                if len(lessons) >= self.max_lessons:
                     break
 
         return TrackerResult(
-            progress_summary=progress_summary,
+            overall_assessment=overall_assessment,
+            recent_assessment=recent_assessment,
             current_situation=current_situation,
             next_objective=next_objective,
-            guidance_notes=tuple(guidance_notes),
-            trajectory_status=trajectory_status,
+            lessons=tuple(lessons),
         )
 
     def _fallback_result(
@@ -378,10 +462,13 @@ class LLMTracker:
         previous = context.previous_result
 
         return TrackerResult(
-            progress_summary=(
-                previous.progress_summary
+            overall_assessment=(
+                previous.overall_assessment
                 if previous is not None
-                else "No reliable progress summary available yet."
+                else "No reliable overall search assessment is available yet."
+            ),
+            recent_assessment=(
+                "Tracker could not reliably assess the latest transitions."
             ),
             current_situation=(
                 "Tracker could not reliably update its interpretation "
@@ -390,10 +477,13 @@ class LLMTracker:
             next_objective=(
                 previous.next_objective
                 if previous is not None
-                else "Continue toward the original task using the current GUI evidence."
+                else "Continue making progress toward the original task."
             ),
-            guidance_notes=(previous.guidance_notes if previous is not None else ()),
-            trajectory_status=(TrajectoryStatus.UNCERTAIN),
+            lessons=(
+                previous.lessons
+                if previous is not None
+                else ()
+            ),
         )
 
     def _parse_json(
@@ -413,12 +503,12 @@ class LLMTracker:
             )
 
             if not match:
-                raise ValueError("Could not parse tracker JSON " f"response: {text}")
+                raise ValueError(f"Could not parse tracker JSON response: {text}")
 
             parsed = json.loads(match.group(0))
 
         if not isinstance(parsed, dict):
-            raise TypeError("Tracker response must be " f"a JSON object: {text}")
+            raise TypeError("Tracker response must be a JSON object.")
 
         return parsed
 
@@ -468,7 +558,4 @@ class LLMTracker:
         if len(text) <= max_chars:
             return text
 
-        head_size = max_chars * 2 // 3
-        tail_size = max_chars - head_size
-
-        return text[:head_size] + "\n\n...[middle omitted]...\n\n" + text[-tail_size:]
+        return text[:max_chars] + "\n... (observation truncated)"

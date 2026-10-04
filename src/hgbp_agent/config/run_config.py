@@ -38,13 +38,14 @@ class TrackerRunConfig:
     temperature: float = 0.0
     top_p: float = 0.95
     max_tokens: int = 3000
-    reasoning_effort: str = "medium"
+    reasoning_effort: str = "low"
 
+    update_interval_actions: int = 5
+
+    max_observation_chars_per_transition: int = 12000
     max_current_observation_chars: int = 25000
-    max_previous_observation_chars: int = 8000
-    max_history_actions: int = 10
     max_failed_paths: int = 3
-    max_guidance_notes: int = 3
+    max_lessons: int = 3
 
 
 @dataclass(frozen=True)

@@ -240,11 +240,14 @@ class LLMActionGenerator:
             "Use previous observations together with trajectory actions and the current "
             "observation to infer state changes and task progress; do not reason from "
             "the current observation in isolation. "
-            "Use the tracker memory as compact supporting context about previous "
-            "progress, discovered facts, ineffective behavior, and the current "
-            "high-level objective. "
-            "The tracker may be imperfect, so the original task and current GUI "
-            "observation always take precedence. "
+            "Tracker memory is a periodic historical summary and may be several "
+            "actions behind the current GUI. Treat it only as advisory context. "
+            "Never treat a tracker claim as evidence unless it is supported by "
+            "the current observation or recorded trajectory. "
+            "Use its learned lessons mainly to avoid repeating behavior that was "
+            "observed to be ineffective. "
+            "The current GUI observation and current trajectory always take "
+            "precedence over tracker memory. "
             "Keep only actions related to the current state and the current step, not full expected trajectory. "
             "Sort the output candidates according to most promising. "
             "The plan is supporting context only and must not override the task. "
@@ -272,9 +275,6 @@ class LLMActionGenerator:
         
         Initial possible planned Subtasks:
         {context.plan_text()}
-        
-        Tracker Memory:
-        {context.tracker_text()}
 
         Current URL Path:
         {format_current_url(context.current_state.url)}
@@ -297,10 +297,13 @@ class LLMActionGenerator:
         Current observation:
         {current_observation}
 
+        Periodic Tracker Memory:
+        {context.tracker_text()}
+        
         Candidate actions:
         {formatted_candidates}
 
-        {ACTIONS_PROMPT.replace("<MAX_SELECTED_ACTIONS>", str(self.max_selected_actions))}
+        {ACTIONS_PROMPT.replace("<MAX_SELECTED_CANDIDATES>", str(self.max_selected_actions))}
         """.strip()
         
         # print("--- LLM Action Generator User Prompt ---")

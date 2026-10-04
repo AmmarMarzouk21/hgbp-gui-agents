@@ -265,15 +265,15 @@ def main() -> PipelineRunResult:
 
     finished_at_utc = datetime.now(timezone.utc).isoformat()
 
-    print_pipeline_result(
-        result=result,
-        run_id=args.run_id,
-        config=config,
-        llm_client=llm_client,
-        started_at_utc=started_at_utc,
-        finished_at_utc=finished_at_utc,
-        experiment_metadata=experiment_metadata,
-    )
+    # print_pipeline_result(
+    #     result=result,
+    #     run_id=args.run_id,
+    #     config=config,
+    #     llm_client=llm_client,
+    #     started_at_utc=started_at_utc,
+    #     finished_at_utc=finished_at_utc,
+    #     experiment_metadata=experiment_metadata,
+    # )
 
     if args.result_json is not None:
         write_pipeline_result(
