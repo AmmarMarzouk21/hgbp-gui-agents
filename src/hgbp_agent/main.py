@@ -248,11 +248,12 @@ def main() -> PipelineRunResult:
 
     repository_root = Path(__file__).resolve().parents[2]
 
+    code_git = collect_git_metadata(repository_root)
     experiment_metadata = {
-        "code_git": collect_git_metadata(repository_root),
+        "code_git": code_git,
         "webarena_git": collect_git_metadata(config.webarena_root),
         "system": collect_system_metadata(),
-        "variant": "baseline_online_dfs",
+        "variant": code_git.get("branch", "unknown"),
     }
 
     started_at_utc = datetime.now(timezone.utc).isoformat()
