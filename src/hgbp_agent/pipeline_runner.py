@@ -23,6 +23,9 @@ from hgbp_agent.modules.actions.action_generator_context import (
 from hgbp_agent.modules.actions.actions_generator import (
     ActionGeneratorProtocol,
 )
+from hgbp_agent.modules.heuristics.action_heuristic import (
+    ActionHeuristicProtocol,
+)
 from hgbp_agent.modules.completion.completion_context import (
     CompletionContext,
 )
@@ -262,6 +265,7 @@ def run_pipeline(
     tracker: TrackerProtocol,
     completion_detector: CompletionDetectorProtocol,
     action_generator: ActionGeneratorProtocol,
+    heuristic_scorer: ActionHeuristicProtocol,
     plan: TaskPlan | None = None,
 ) -> PipelineRunResult:
     """
@@ -283,6 +287,7 @@ def run_pipeline(
 
     controller = OnlineDFSController(
         action_generator=action_generator,
+        heuristic_scorer=heuristic_scorer,
     )
 
     executor = Executor(

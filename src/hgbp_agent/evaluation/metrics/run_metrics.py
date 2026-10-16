@@ -36,6 +36,10 @@ class RunMetrics:
     candidate_actions_generated: int = 0
     candidate_actions_considered: int = 0
     selected_actions: int = 0
+    
+    heuristic_scoring_calls: int = 0
+    heuristic_llm_calls: int = 0
+    heuristic_actions_scored: int = 0
 
     @property
     def total_environment_actions(self) -> int:
@@ -143,5 +147,28 @@ def finalize_agent_metrics(
     metrics.selected_actions = getattr(
         action_generator,
         "selected_actions",
+        0,
+    )
+
+
+    heuristic_scorer = (
+    controller.heuristic_scorer
+    )
+
+    metrics.heuristic_scoring_calls = getattr(
+        heuristic_scorer,
+        "scoring_calls",
+        0,
+    )
+
+    metrics.heuristic_llm_calls = getattr(
+        heuristic_scorer,
+        "llm_calls",
+        0,
+    )
+
+    metrics.heuristic_actions_scored = getattr(
+        heuristic_scorer,
+        "actions_scored",
         0,
     )

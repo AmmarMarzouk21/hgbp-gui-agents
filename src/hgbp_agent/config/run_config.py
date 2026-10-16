@@ -75,6 +75,22 @@ class ActionGeneratorRunConfig:
 
     max_candidate_actions: int = 220
     max_selected_actions: int = 12
+    
+
+@dataclass(frozen=True)
+class HeuristicRunConfig:
+    temperature: float = 0.0
+    top_p: float = 0.95
+    max_tokens: int = 6000
+    reasoning_effort: str = "medium"
+
+    num_samples: int = 1
+
+    max_current_observation_chars: int = 35000
+    max_history_observation_chars: int = 15000
+    max_history_actions: int = 20
+    max_history_observations: int = 2
+    max_failed_paths: int = 10
 
 
 @dataclass(frozen=True)
@@ -147,6 +163,10 @@ class WebArenaRunConfig:
     action_generator: ActionGeneratorRunConfig = field(
         default_factory=ActionGeneratorRunConfig
     )
+    
+    heuristic: HeuristicRunConfig = field(
+        default_factory=HeuristicRunConfig
+    )
 
     valid_actions: ValidActionsRunConfig = field(default_factory=ValidActionsRunConfig)
 
@@ -210,6 +230,7 @@ def run_config_from_mapping(
         "completion_detector",
         "tracker",
         "action_generator",
+        "heuristic",
         "valid_actions",
         "state_observer",
         "recovery",
@@ -263,6 +284,12 @@ def run_config_from_mapping(
         data=data,
         name="action_generator",
         config_type=(ActionGeneratorRunConfig),
+    )
+    
+    heuristic = _build_section(
+        data=data,
+        name="heuristic",
+        config_type=HeuristicRunConfig,
     )
 
     valid_actions = _build_valid_actions_config(data)
@@ -344,6 +371,7 @@ def run_config_from_mapping(
         tracker=tracker,
         completion_detector=completion_detector,
         action_generator=action_generator,
+        heuristic=heuristic,
         valid_actions=valid_actions,
         state_observer=state_observer,
         recovery=recovery,
