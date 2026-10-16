@@ -21,6 +21,10 @@ from hgbp_agent.modules.completion.completion_detector import (
     CompletionResult,
     LLMCompletionDetector,
 )
+from hgbp_agent.modules.heuristics.action_heuristic import (
+    ActionHeuristicProtocol,
+    NoOpActionHeuristic,
+)
 from hgbp_agent.modules.memory.failure_memory import FailureMemory
 from hgbp_agent.modules.memory.state_memory import StateMemory
 from hgbp_agent.modules.state.gui_state import (
@@ -109,6 +113,9 @@ class OnlineDFSController:
     action_generator: ActionGeneratorProtocol = field(
         default_factory=LLMActionGenerator
     )
+    heuristic_scorer: ActionHeuristicProtocol = field(
+        default_factory=NoOpActionHeuristic
+    )
 
     bound_state_by_id: dict[str, GUIState] = field(default_factory=dict)
 
@@ -186,16 +193,47 @@ class OnlineDFSController:
             print("Controller: New state id: ", state.state_id)
             print("Controller: Calling action generator...")
             available_actions = self.action_generator.get_available_actions(
-                state, action_generator_context
+                state,
+                action_generator_context,
             )
-            print("Controller: generated", len(available_actions), "filtered actions.")
+
             print(
-                "Controller: Available actions:",
-                [a.to_raw() for a in available_actions],
+                "Controller: generated",
+                len(available_actions),
+                "filtered actions.",
             )
-            self.untried[state.state_id] = self._prepare_untried_actions(
+
+            print(
+                "Controller: Filtered actions:",
+                [action.to_raw() for action in available_actions],
+            )
+
+            prepared_actions = self._prepare_untried_actions(
                 state_id=state.state_id,
                 actions=available_actions,
+            )
+
+            print("Controller: Calling heuristic scorer...")
+
+            scored_actions = self.heuristic_scorer.score_actions(
+                state=state,
+                actions=tuple(prepared_actions),
+                context=action_generator_context,
+            )
+
+            self.untried[state.state_id] = [
+                scored_action.action for scored_action in scored_actions
+            ]
+
+            print(
+                "Controller: Heuristic-ordered actions:",
+                [
+                    (
+                        scored_action.action.to_raw(),
+                        scored_action.score,
+                    )
+                    for scored_action in scored_actions
+                ],
             )
 
             self.unbacktracked.setdefault(state.state_id, [])

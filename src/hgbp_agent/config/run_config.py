@@ -60,6 +60,22 @@ class ActionGeneratorRunConfig:
 
     max_candidate_actions: int = 220
     max_selected_actions: int = 12
+    
+
+@dataclass(frozen=True)
+class HeuristicRunConfig:
+    temperature: float = 0.0
+    top_p: float = 0.95
+    max_tokens: int = 6000
+    reasoning_effort: str = "medium"
+
+    num_samples: int = 1
+
+    max_current_observation_chars: int = 35000
+    max_history_observation_chars: int = 15000
+    max_history_actions: int = 20
+    max_history_observations: int = 2
+    max_failed_paths: int = 10
 
 
 @dataclass(frozen=True)
@@ -128,6 +144,10 @@ class WebArenaRunConfig:
     action_generator: ActionGeneratorRunConfig = field(
         default_factory=ActionGeneratorRunConfig
     )
+    
+    heuristic: HeuristicRunConfig = field(
+        default_factory=HeuristicRunConfig
+    )
 
     valid_actions: ValidActionsRunConfig = field(default_factory=ValidActionsRunConfig)
 
@@ -177,7 +197,7 @@ def load_run_config(
         data = json.load(file)
 
     if not isinstance(data, dict):
-        raise ValueError("Run config must be a JSON object: " f"{path}")
+        raise TypeError("Run config must be a JSON object: " f"{path}")
 
     return run_config_from_mapping(data)
 
@@ -190,6 +210,7 @@ def run_config_from_mapping(
         "planner",
         "completion_detector",
         "action_generator",
+        "heuristic",
         "valid_actions",
         "state_observer",
         "recovery",
@@ -238,6 +259,12 @@ def run_config_from_mapping(
         name="action_generator",
         config_type=(ActionGeneratorRunConfig),
     )
+    
+    heuristic = _build_section(
+        data=data,
+        name="heuristic",
+        config_type=HeuristicRunConfig,
+    )
 
     valid_actions = _build_valid_actions_config(data)
 
@@ -279,7 +306,7 @@ def run_config_from_mapping(
         raw_webarena_root,
         str,
     ):
-        raise ValueError("webarena_root must be a string.")
+        raise TypeError("webarena_root must be a string.")
 
     observation_type = data.get(
         "observation_type",
@@ -290,7 +317,7 @@ def run_config_from_mapping(
         observation_type,
         str,
     ):
-        raise ValueError("observation_type must be a string.")
+        raise TypeError("observation_type must be a string.")
 
     viewport_width = _read_positive_int(
         data,
@@ -317,6 +344,7 @@ def run_config_from_mapping(
         planner=planner,
         completion_detector=completion_detector,
         action_generator=action_generator,
+        heuristic=heuristic,
         valid_actions=valid_actions,
         state_observer=state_observer,
         recovery=recovery,
@@ -368,7 +396,7 @@ def _build_section(
     )
 
     if not isinstance(raw, dict):
-        raise ValueError(f"{name!r} must be an object.")
+        raise TypeError(f"{name!r} must be an object.")
 
     try:
         return config_type(**raw)
@@ -386,7 +414,7 @@ def _build_valid_actions_config(
     )
 
     if not isinstance(raw, dict):
-        raise ValueError("'valid_actions' must be " "an object.")
+        raise TypeError("'valid_actions' must be " "an object.")
 
     values = dict(raw)
 
@@ -426,10 +454,10 @@ def _read_plan_steps(
         return None
 
     if not isinstance(value, list):
-        raise ValueError("plan_steps must be null " "or a list of strings.")
+        raise TypeError("plan_steps must be null " "or a list of strings.")
 
     if not all(isinstance(step, str) for step in value):
-        raise ValueError("Every plan step must be " "a string.")
+        raise TypeError("Every plan step must be " "a string.")
 
     steps = tuple(step.strip() for step in value if step.strip())
 
@@ -451,7 +479,7 @@ def _read_bool(
         value,
         bool,
     ):
-        raise ValueError(f"{name!r} must be boolean.")
+        raise TypeError(f"{name!r} must be boolean.")
 
     return value
 
