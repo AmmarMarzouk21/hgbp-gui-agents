@@ -87,7 +87,7 @@ class LLMTracker:
     max_tokens: int = 3000
     reasoning_effort: str = "low"
 
-    update_interval_actions: int = "medium"
+    update_interval_actions: int = 5
 
     max_observation_chars_per_transition: int = 15000
     max_current_observation_chars: int = 25000

@@ -44,7 +44,7 @@ class TrackerRunConfig:
 
     max_observation_chars_per_transition: int = 12000
     max_current_observation_chars: int = 25000
-    max_failed_paths: int = 3
+    max_failed_paths: int = 10
     max_lessons: int = 3
 
 
