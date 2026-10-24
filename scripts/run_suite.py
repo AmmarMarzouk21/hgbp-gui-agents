@@ -222,11 +222,91 @@ def main() -> int:
             }
 
         results.append(result)
+        
+        
+    total_tasks = len(results)
+
+    successful_tasks = sum(
+        result.get("success") is True
+        for result in results
+    )
+
+    failed_tasks = sum(
+        result.get("success") is False
+        for result in results
+    )
+
+    unresolved_tasks = sum(
+        result.get("success") is None
+        for result in results
+    )
+
+    validator_passes = sum(
+        result.get("validator_status") == "pass"
+        for result in results
+    )
+
+    validator_failures = sum(
+        result.get("validator_status") == "fail"
+        for result in results
+    )
+
+    validator_errors = sum(
+        result.get("validator_status") == "error"
+        for result in results
+    )
+
+    validator_not_run = sum(
+        result.get("validator_status") == "not_run"
+        for result in results
+    )
+
+    process_errors = sum(
+        result.get("process_return_code") not in {
+            0,
+            None,
+        }
+        for result in results
+    )
+
+    resolved_tasks = (
+        successful_tasks
+        + failed_tasks
+    )
+
+    success_rate = (
+        successful_tasks / total_tasks
+        if total_tasks
+        else 0.0
+    )
+
+    resolved_success_rate = (
+        successful_tasks / resolved_tasks
+        if resolved_tasks
+        else None
+    )
 
     summary = {
         "suite_name": suite_name,
         "suite_run_id": suite_run_id,
         "task_ids": task_ids,
+
+        "statistics": {
+            "total_tasks": total_tasks,
+            "successful_tasks": successful_tasks,
+            "failed_tasks": failed_tasks,
+            "unresolved_tasks": unresolved_tasks,
+            "success_rate": success_rate,
+            "resolved_success_rate": (
+                resolved_success_rate
+            ),
+            "validator_passes": validator_passes,
+            "validator_failures": validator_failures,
+            "validator_errors": validator_errors,
+            "validator_not_run": validator_not_run,
+            "process_errors": process_errors,
+        },
+
         "runs": results,
     }
 
@@ -245,6 +325,32 @@ def main() -> int:
     print("=" * 80)
     print("SUITE FINISHED")
     print("=" * 80)
+    print(
+        f"Tasks: {total_tasks}"
+    )
+
+    print(
+        f"Successful: {successful_tasks}"
+    )
+
+    print(
+        f"Failed: {failed_tasks}"
+    )
+
+    print(
+        f"Unresolved: {unresolved_tasks}"
+    )
+
+    print(
+        f"Success rate: "
+        f"{success_rate * 100:.2f}%"
+    )
+
+    if resolved_success_rate is not None:
+        print(
+            f"Resolved-run success rate: "
+            f"{resolved_success_rate * 100:.2f}%"
+        )
     print(f"Summary saved to: " f"{summary_path}")
 
     return 0
