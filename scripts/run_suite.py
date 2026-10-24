@@ -140,19 +140,10 @@ def run_task(
         process = subprocess.Popen(
             command,
             cwd=REPOSITORY_ROOT,
-            stdout=subprocess.PIPE,
+            stdout=log_file,
             stderr=subprocess.STDOUT,
             text=True,
-            bufsize=1,
         )
-
-        if process.stdout is not None:
-            for line in process.stdout:
-                print(
-                    line,
-                    end="",
-                )
-                log_file.write(line)
 
         return_code = process.wait()
 
