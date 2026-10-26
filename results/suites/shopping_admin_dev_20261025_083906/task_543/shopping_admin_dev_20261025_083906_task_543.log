@@ -1,0 +1,75 @@
+/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/beartype/_util/hint/pep/utilpeptest.py:345: BeartypeDecorHintPep585DeprecationWarning: PEP 484 type hint typing.Mapping[str, gymnasium.spaces.space.Space[typing.Any]] deprecated by PEP 585 scheduled for removal in the first Python version released after October 5th, 2025. To resolve this, import this hint from "beartype.typing" rather than "typing". See this discussion for further details and alternatives:
+    https://github.com/beartype/beartype#pep-585-deprecations
+  warn(
+Starting full pipeline run...
+Task ID:  543
+LLM Client Model: gpt-oss:20b
+Calling LLM Planner to generate high-level plan...
+LLMClient Configs: model=gpt-oss:20b, num_ctx=64000, temperature=0.0, top_p=0.95, max_tokens=8192, reasoning_effort=medium
+Traceback (most recent call last):
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/connection.py", line 204, in _new_conn
+    sock = connection.create_connection(
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/util/connection.py", line 85, in create_connection
+    raise err
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/util/connection.py", line 73, in create_connection
+    sock.connect(sa)
+ConnectionRefusedError: [Errno 111] Connection refused
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/connectionpool.py", line 788, in urlopen
+    response = self._make_request(
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/connectionpool.py", line 493, in _make_request
+    conn.request(
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/connection.py", line 500, in request
+    self.endheaders()
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/http/client.py", line 1298, in endheaders
+    self._send_output(message_body, encode_chunked=encode_chunked)
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/http/client.py", line 1058, in _send_output
+    self.send(msg)
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/http/client.py", line 996, in send
+    self.connect()
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/connection.py", line 331, in connect
+    self.sock = self._new_conn()
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/connection.py", line 219, in _new_conn
+    raise NewConnectionError(
+urllib3.exceptions.NewConnectionError: HTTPConnection(host='localhost', port=11435): Failed to establish a new connection: [Errno 111] Connection refused
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/requests/adapters.py", line 696, in send
+    resp = conn.urlopen(
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/connectionpool.py", line 842, in urlopen
+    retries = retries.increment(
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/urllib3/util/retry.py", line 543, in increment
+    raise MaxRetryError(_pool, url, reason) from reason  # type: ignore[arg-type]
+urllib3.exceptions.MaxRetryError: HTTPConnectionPool(host='localhost', port=11435): Max retries exceeded with url: /api/chat (Caused by NewConnectionError("HTTPConnection(host='localhost', port=11435): Failed to establish a new connection: [Errno 111] Connection refused"))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/ammar/projects/hgbp-gui-agents/src/hgbp_agent/main.py", line 300, in <module>
+    main()
+  File "/home/ammar/projects/hgbp-gui-agents/src/hgbp_agent/main.py", line 261, in main
+    result = run_webarena_task(
+  File "/home/ammar/projects/hgbp-gui-agents/src/hgbp_agent/main.py", line 151, in run_webarena_task
+    return run_pipeline(
+  File "/home/ammar/projects/hgbp-gui-agents/src/hgbp_agent/pipeline_runner.py", line 290, in run_pipeline
+    plan = planner.plan(
+  File "/home/ammar/projects/hgbp-gui-agents/src/hgbp_agent/modules/planning/planner.py", line 88, in plan
+    response = self.llm_client.chat(
+  File "/home/ammar/projects/hgbp-gui-agents/src/hgbp_agent/llm/llm_client.py", line 102, in chat
+    response = requests.post(
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/requests/api.py", line 134, in post
+    return request("post", url, data=data, json=json, **kwargs)
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/requests/api.py", line 71, in request
+    return session.request(method=method, url=url, **kwargs)
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/requests/sessions.py", line 651, in request
+    resp = self.send(prep, **send_kwargs)
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/requests/sessions.py", line 784, in send
+    r = adapter.send(request, **kwargs)
+  File "/home/ammar/miniconda3/envs/webarena/lib/python3.10/site-packages/requests/adapters.py", line 729, in send
+    raise ConnectionError(e, request=request)
+requests.exceptions.ConnectionError: HTTPConnectionPool(host='localhost', port=11435): Max retries exceeded with url: /api/chat (Caused by NewConnectionError("HTTPConnection(host='localhost', port=11435): Failed to establish a new connection: [Errno 111] Connection refused"))
