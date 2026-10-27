@@ -277,7 +277,7 @@ class LLMPlanner:
         raw_substeps = data.get("substeps")
 
         if not isinstance(raw_substeps, list):
-            raise ValueError(
+            raise TypeError(
                 "Planner response missing list field " f"'substeps': {response}"
             )
 
@@ -317,20 +317,34 @@ class LLMPlanner:
 
         try:
             parsed = json.loads(text)
+
         except json.JSONDecodeError:
-            match = re.search(
-                r"\{.*\}",
-                text,
-                flags=re.DOTALL,
-            )
+            # Repair a common model formatting error:
+            # {"substeps": [...}  ->  {"substeps": [...]}
+            if (
+                text.startswith('{"substeps":[')
+                and text.endswith("}")
+                and text.count("[") == text.count("]") + 1
+            ):
+                repaired_text = text[:-1] + "]}"
+                parsed = json.loads(repaired_text)
 
-            if not match:
-                raise ValueError("Could not parse planner JSON " f"response: {text}")
+            else:
+                match = re.search(
+                    r"\{.*\}",
+                    text,
+                    flags=re.DOTALL,
+                )
 
-            parsed = json.loads(match.group(0))
+                if not match:
+                    raise ValueError(
+                        "Could not parse planner JSON " f"response: {text}"
+                    )
+
+                parsed = json.loads(match.group(0))
 
         if not isinstance(parsed, dict):
-            raise ValueError("Planner JSON response must be " f"an object: {text}")
+            raise TypeError("Planner JSON response must be " f"an object: {text}")
 
         return parsed
 
