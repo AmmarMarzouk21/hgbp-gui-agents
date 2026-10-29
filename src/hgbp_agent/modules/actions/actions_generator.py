@@ -303,7 +303,7 @@ class LLMActionGenerator:
         Candidate actions:
         {formatted_candidates}
 
-        {ACTIONS_PROMPT.replace("<MAX_SELECTED_CANDIDATES>", str(self.max_selected_actions))}
+        {ACTIONS_PROMPT.replace("<MAX_SELECTED_ACTIONS>", str(self.max_selected_actions))}
         """.strip()
         
         # print("--- LLM Action Generator User Prompt ---")
@@ -825,7 +825,7 @@ Output meaning:
 Rules:
 - Sort the output candidates according to most promising.
 - Always make most promising candidates come first in the list.
-- NEVER select more than <MAX_SELECTED_CANDIDATES> candidates, keep only most promising.
+- NEVER select more than <MAX_SELECTED_ACTIONS> candidates, keep only most promising.
 - Candidate IDs must come exactly from the Candidate actions list.
 - Candidate IDs use the format A0001, A0002, A0003, and so on.
 - Never return accessibility Observation IDs, only use candidate IDs that start with "A".
