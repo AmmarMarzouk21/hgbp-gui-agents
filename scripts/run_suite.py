@@ -188,6 +188,13 @@ def main() -> int:
         parents=True,
         exist_ok=True,
     )
+    
+
+    # Reset Docker once before starting the suite
+    subprocess.run(
+        ["bash", str(REPOSITORY_ROOT / "scripts/reset_docker_container.sh")],
+        check=True,
+    )
 
     results: list[dict[str, object]] = []
 
