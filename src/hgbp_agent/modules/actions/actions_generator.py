@@ -5,21 +5,21 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
-from hgbp_agent.modules.actions.action_generator_context import ActionGenerationContext
-from hgbp_agent.modules.actions.gui_action import ActionTypes, GUIAction
-from hgbp_agent.modules.actions.valid_actions import ValidActions
 from hgbp_agent.llm.llm_client import (
     LLMClientProtocol,
     OllamaNativeLLMClient,
 )
-from hgbp_agent.modules.memory.failure_memory import FailedPathRecord
-from hgbp_agent.modules.state.gui_state import GUIElement, GUIState
-from hgbp_agent.utils.constants import TYPING_MAX_LENGTH
-from hgbp_agent.utils.helper_functions import format_current_url
+from hgbp_agent.modules.actions.action_generator_context import ActionGenerationContext
 from hgbp_agent.modules.actions.element_context import (
     action_context_keywords,
     element_text,
 )
+from hgbp_agent.modules.actions.gui_action import ActionTypes, GUIAction
+from hgbp_agent.modules.actions.valid_actions import ValidActions
+from hgbp_agent.modules.memory.failure_memory import FailedPathRecord
+from hgbp_agent.modules.state.gui_state import GUIElement, GUIState
+from hgbp_agent.utils.constants import TYPING_MAX_LENGTH
+from hgbp_agent.utils.helper_functions import format_current_url
 
 
 class ActionGeneratorProtocol(Protocol):
@@ -27,8 +27,7 @@ class ActionGeneratorProtocol(Protocol):
         self,
         state: GUIState,
         context: ActionGenerationContext | None = None,
-    ) -> list[GUIAction | str]:
-        ...
+    ) -> list[GUIAction | str]: ...
 
 
 @dataclass
@@ -65,7 +64,7 @@ class LLMActionGenerator:
     max_failed_paths: int = 10
     max_candidate_actions: int = 220
     max_selected_actions: int = 12
-    
+
     generation_calls: int = field(
         default=0,
         init=False,
@@ -85,8 +84,7 @@ class LLMActionGenerator:
         default=0,
         init=False,
     )
-    
-    
+
     def get_available_actions(
         self,
         state: GUIState,
@@ -112,28 +110,20 @@ class LLMActionGenerator:
             candidates=candidates,
         )
 
-        selected_actions = (
-            self._parse_response_preserve_candidate_order(
-                response=response,
-                candidates=candidates,
-            )
+        selected_actions = self._parse_response_preserve_candidate_order(
+            response=response,
+            candidates=candidates,
         )
 
-        self.selected_actions += len(
-            selected_actions
-        )
+        self.selected_actions += len(selected_actions)
 
         print(
             "LLMActionGenerator kept:",
-            [
-                action.to_raw()
-                for action in selected_actions
-            ],
+            [action.to_raw() for action in selected_actions],
         )
 
         return selected_actions
-    
-    
+
     def _prepare_context(
         self,
         *,
@@ -150,7 +140,6 @@ class LLMActionGenerator:
             context,
             current_state=state,
         )
-        
 
     def _generate_candidates(
         self,
@@ -159,9 +148,7 @@ class LLMActionGenerator:
         context: ActionGenerationContext,
     ) -> tuple[GUIAction, ...]:
         last_action_record = (
-            context.action_history[-1]
-            if context.action_history
-            else None
+            context.action_history[-1] if context.action_history else None
         )
 
         candidates = tuple(
@@ -172,9 +159,7 @@ class LLMActionGenerator:
         )
 
         self.generation_calls += 1
-        self.candidate_actions_generated += len(
-            candidates
-        )
+        self.candidate_actions_generated += len(candidates)
 
         print(
             "LLMActionGenerator: Found",
@@ -184,21 +169,15 @@ class LLMActionGenerator:
 
         if len(candidates) > self.max_candidate_actions:
             print(
-                "LLMActionGenerator: "
-                "Truncating candidate actions to",
+                "LLMActionGenerator: " "Truncating candidate actions to",
                 self.max_candidate_actions,
             )
 
-            candidates = candidates[
-                :self.max_candidate_actions
-            ]
+            candidates = candidates[: self.max_candidate_actions]
 
-        self.candidate_actions_considered += len(
-            candidates
-        )
+        self.candidate_actions_considered += len(candidates)
 
         return candidates
-
 
     def _request_action_selection(
         self,
@@ -229,7 +208,6 @@ class LLMActionGenerator:
 
         return response
 
-    
     def _system_prompt(self) -> str:
         return (
             "You are the action-space filtering module of a GUI agent. "
@@ -247,8 +225,6 @@ class LLMActionGenerator:
             "Return JSON only according to the schema in the user prompt."
         )
 
-
-
     def _user_prompt(
         self,
         context: ActionGenerationContext,
@@ -257,10 +233,12 @@ class LLMActionGenerator:
         current_observation = self._truncate_observation(
             context.current_state.observation_text
         )
-        
-        formatted_candidates = self._format_candidate_actions(candidates, context.current_state)
+
+        formatted_candidates = self._format_candidate_actions(
+            candidates, context.current_state
+        )
         print("LLMActionGenerator: Candidate actions:", formatted_candidates)
-        
+
         full_prompt = f"""
         Original Task:
         {context.task_instruction}
@@ -294,7 +272,7 @@ class LLMActionGenerator:
 
         {ACTIONS_PROMPT.replace("<MAX_SELECTED_ACTIONS>", str(self.max_selected_actions))}
         """.strip()
-        
+
         # print("--- LLM Action Generator User Prompt ---")
         # print(full_prompt)
         # print("--- End of LLM Action Generator User Prompt ---")
@@ -346,14 +324,12 @@ class LLMActionGenerator:
                     fields.append(action_context)
 
                 if action.element_id is not None:
-                    fields.append(
-                        f"observation_id={action.element_id}"
-                    )
+                    fields.append(f"observation_id={action.element_id}")
 
             lines.append(" | ".join(fields))
 
         return "\n".join(lines)
-    
+
     def _format_tab_focus_context(
         self,
         action: GUIAction,
@@ -380,9 +356,7 @@ class LLMActionGenerator:
         if not failed_paths:
             return "No exhausted branches recorded yet."
 
-        recent = failed_paths[
-            -self.max_failed_paths:
-        ]
+        recent = failed_paths[-self.max_failed_paths :]
 
         chunks: list[str] = []
 
@@ -390,22 +364,14 @@ class LLMActionGenerator:
             recent,
             start=1,
         ):
-            descriptions = (
-                record.failed_branch_descriptions
-            )
+            descriptions = record.failed_branch_descriptions
 
             # Backward-compatible fallback for records created before semantic
             # descriptions were introduced.
             if not descriptions:
-                actions = (
-                    record.failed_branch_actions
-                    or record.path_actions
-                )
+                actions = record.failed_branch_actions or record.path_actions
 
-                descriptions = tuple(
-                    action.to_raw()
-                    for action in actions
-                )
+                descriptions = tuple(action.to_raw() for action in actions)
 
             if descriptions:
                 action_lines = "\n".join(
@@ -416,14 +382,9 @@ class LLMActionGenerator:
                     )
                 )
             else:
-                action_lines = (
-                    "   No branch actions recorded."
-                )
+                action_lines = "   No branch actions recorded."
 
-            chunks.append(
-                f"{path_index}. Exhausted branch:\n"
-                f"{action_lines}"
-            )
+            chunks.append(f"{path_index}. Exhausted branch:\n" f"{action_lines}")
 
         return "\n".join(chunks)
 
@@ -506,27 +467,21 @@ class LLMActionGenerator:
             "input text",
         }
 
-        for raw_candidate_id, raw_text in (
-            raw_type_values.items()
-        ):
+        for raw_candidate_id, raw_text in raw_type_values.items():
             if not isinstance(
                 raw_candidate_id,
                 str,
             ):
                 continue
 
-            candidate_id = (
-                raw_candidate_id.strip().upper()
-            )
+            candidate_id = raw_candidate_id.strip().upper()
 
             # TYPE value is relevant only if the LLM
             # actually selected this candidate.
             if candidate_id not in seen_keep_ids:
                 continue
 
-            candidate = candidate_by_id.get(
-                candidate_id
-            )
+            candidate = candidate_by_id.get(candidate_id)
 
             if candidate is None:
                 print(
@@ -535,13 +490,9 @@ class LLMActionGenerator:
                 )
                 continue
 
-            if (
-                candidate.action_type
-                != ActionTypes.TYPE
-            ):
+            if candidate.action_type != ActionTypes.TYPE:
                 print(
-                    "Ignoring type value for "
-                    "non-TYPE candidate:",
+                    "Ignoring type value for " "non-TYPE candidate:",
                     candidate_id,
                 )
                 continue
@@ -562,10 +513,7 @@ class LLMActionGenerator:
                 )
                 continue
 
-            if (
-                text.casefold()
-                in invalid_placeholder_values
-            ):
+            if text.casefold() in invalid_placeholder_values:
                 print(
                     "TYPE value is a placeholder:",
                     candidate_id,
@@ -579,11 +527,9 @@ class LLMActionGenerator:
                 )
                 continue
 
-            rewritten_action = (
-                self._rewrite_type_candidate(
-                    candidate=candidate,
-                    text=text,
-                )
+            rewritten_action = self._rewrite_type_candidate(
+                candidate=candidate,
+                text=text,
             )
 
             if rewritten_action is None:
@@ -593,9 +539,7 @@ class LLMActionGenerator:
                 )
                 continue
 
-            type_actions[candidate_id] = (
-                rewritten_action
-            )
+            type_actions[candidate_id] = rewritten_action
 
         kept_actions: list[GUIAction] = []
 
@@ -603,19 +547,14 @@ class LLMActionGenerator:
         # Iterate through the IDs in the order returned by the LLM,
         # NOT through the original website/candidate ordering.
         for candidate_id in ordered_keep_ids:
-            candidate = candidate_by_id[
-                candidate_id
-            ]
+            candidate = candidate_by_id[candidate_id]
 
             if candidate.action_type == ActionTypes.TYPE:
-                rewritten_action = type_actions.get(
-                    candidate_id
-                )
+                rewritten_action = type_actions.get(candidate_id)
 
                 if rewritten_action is None:
                     print(
-                        "Selected TYPE candidate has "
-                        "no valid text value:",
+                        "Selected TYPE candidate has " "no valid text value:",
                         candidate_id,
                     )
                     continue
@@ -637,32 +576,21 @@ class LLMActionGenerator:
 
         The original element ID and Enter flag are preserved.
         """
-        action_key = self._type_action_key(
-            candidate
-        )
+        action_key = self._type_action_key(candidate)
 
         if action_key is None:
             return None
 
         element_id, enter_flag = action_key
 
-        rewritten_raw = (
-            f"type [{element_id}] "
-            f"[{text}] "
-            f"[{enter_flag}]"
-        )
+        rewritten_raw = f"type [{element_id}] " f"[{text}] " f"[{enter_flag}]"
 
         try:
-            rewritten_action = GUIAction.from_raw(
-                rewritten_raw
-            )
+            rewritten_action = GUIAction.from_raw(rewritten_raw)
         except Exception:
             return None
 
-        if (
-            rewritten_action.action_type
-            != ActionTypes.TYPE
-        ):
+        if rewritten_action.action_type != ActionTypes.TYPE:
             return None
 
         return rewritten_action
@@ -683,9 +611,7 @@ class LLMActionGenerator:
             parsed = json.loads(match.group(0))
 
         if not isinstance(parsed, dict):
-            raise ValueError(
-                f"Action-generator response must be a JSON object: {text}"
-            )
+            raise TypeError(f"Action-generator response must be a JSON object: {text}")
 
         return parsed
 
@@ -761,7 +687,6 @@ class LLMActionGenerator:
 
         return " | ".join(parts)
 
-
     def _truncate_observation(
         self,
         observation: str,
@@ -771,7 +696,7 @@ class LLMActionGenerator:
         if len(observation) <= max_chars:
             return observation
 
-        head_size = max_chars * 2 // 3 
+        head_size = max_chars * 2 // 3
         tail_size = max_chars - head_size
 
         return (
@@ -783,8 +708,7 @@ class LLMActionGenerator:
     @staticmethod
     def _candidate_id(index: int) -> str:
         return f"A{index:04d}"
-    
-    
+
 
 ACTIONS_PROMPT = """
 Return JSON only using this exact schema but not these example values:
@@ -814,7 +738,7 @@ Output meaning:
 Rules:
 - Sort the output candidates according to most promising.
 - Always make most promising candidates come first in the list.
-- NEVER select more than <MAX_SELECTED_CANDIDATES> candidates, keep only most promising.
+- NEVER select more than <MAX_SELECTED_ACTIONS> candidates, keep only most promising.
 - Candidate IDs must come exactly from the Candidate actions list.
 - Candidate IDs use the format A0001, A0002, A0003, and so on.
 - Never return accessibility Observation IDs, only use candidate IDs that start with "A".
