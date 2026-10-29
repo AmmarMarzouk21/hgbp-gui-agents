@@ -57,6 +57,7 @@ class OllamaNativeLLMClient:
     base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:11434")
     num_ctx: int = int(os.getenv("OLLAMA_NUM_CTX", "64000"))
     timeout: int = 300
+    seed: int = 42
 
     def chat(
         self,
@@ -92,6 +93,7 @@ class OllamaNativeLLMClient:
                 "top_p": top_p,
                 "num_ctx": self.num_ctx,
                 "num_predict": max_tokens,
+                "seed": self.seed,
             },
         }
 
@@ -170,6 +172,7 @@ class OllamaNativeLLMClient:
             "base_url": self.base_url,
             "num_ctx": self.num_ctx,
             "timeout_seconds": self.timeout,
+            "seed": self.seed,
         }
 
 
