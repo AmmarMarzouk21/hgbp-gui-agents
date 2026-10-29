@@ -282,7 +282,7 @@ class LLMActionGenerator:
         Candidate actions:
         {formatted_candidates}
 
-        {ACTIONS_PROMPT.replace("<MAX_SELECTED_CANDIDATES>", str(self.max_selected_actions))}
+        {ACTIONS_PROMPT.replace("<MAX_SELECTED_ACTIONS>", str(self.max_selected_actions))}
         """.strip()
 
         # print("--- LLM Action Generator User Prompt ---")
