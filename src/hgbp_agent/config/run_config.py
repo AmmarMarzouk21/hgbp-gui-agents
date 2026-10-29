@@ -19,7 +19,7 @@ class LLMRunConfig:
 
     num_ctx: int | None = None
     timeout_seconds: int = 300
-
+    seed: int = 42
 
 @dataclass(frozen=True)
 class PlannerRunConfig:

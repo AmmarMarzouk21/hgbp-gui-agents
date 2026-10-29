@@ -35,6 +35,7 @@ def build_llm_client(
             base_url=base_url,
             num_ctx=num_ctx,
             timeout=config.timeout_seconds,
+            seed=config.seed,
         )
 
     if config.client == "openai_compatible":
