@@ -147,7 +147,26 @@ class RecoveryRunConfig:
 
 
 @dataclass(frozen=True)
+class FrontierReconsiderationRunConfig:
+    enabled: bool = False
+    failed_returns_threshold: int = 2
+    review_on_exhaustion: bool = True
+    max_reviews_per_state: int = 1
+    max_new_actions: int = 2
+
+
+@dataclass(frozen=True)
+class FeatureRunConfig:
+    use_tracker: bool = True
+    use_heuristics: bool = True
+    frontier_reconsideration: FrontierReconsiderationRunConfig = field(
+        default_factory=FrontierReconsiderationRunConfig
+    )
+
+
+@dataclass(frozen=True)
 class WebArenaRunConfig:
+    features: FeatureRunConfig = field(default_factory=FeatureRunConfig)
     llm: LLMRunConfig = field(default_factory=LLMRunConfig)
 
     planner: PlannerRunConfig = field(default_factory=PlannerRunConfig)
@@ -225,6 +244,7 @@ def run_config_from_mapping(
     data: Mapping[str, object],
 ) -> WebArenaRunConfig:
     allowed_fields = {
+        "features",
         "llm",
         "planner",
         "completion_detector",
@@ -255,6 +275,37 @@ def run_config_from_mapping(
         raise ValueError(
             "Unknown run config field(s): " + ", ".join(sorted(unknown_fields))
         )
+
+    raw_features = data.get("features", {})
+    if not isinstance(raw_features, dict):
+        raise TypeError("'features' must be an object.")
+    extra = set(raw_features) - {
+        "use_tracker", "use_heuristics", "frontier_reconsideration"
+    }
+    if extra:
+        raise ValueError(f"Unknown feature(s): {sorted(extra)}")
+
+    review = _build_section(
+        data=raw_features,
+        name="frontier_reconsideration",
+        config_type=FrontierReconsiderationRunConfig,
+    )
+    for name in ("enabled", "review_on_exhaustion"):
+        if not isinstance(getattr(review, name), bool):
+            raise TypeError(f"frontier_reconsideration.{name} must be boolean")
+    for name, minimum in (
+        ("failed_returns_threshold", 1),
+        ("max_reviews_per_state", 0),
+        ("max_new_actions", 0),
+    ):
+        value = getattr(review, name)
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise ValueError(f"frontier_reconsideration.{name} must be >= {minimum}")
+    features = FeatureRunConfig(
+        use_tracker=_read_bool(raw_features, "use_tracker", default=True),
+        use_heuristics=_read_bool(raw_features, "use_heuristics", default=True),
+        frontier_reconsideration=review,
+    )
 
     llm = _build_section(
         data=data,
@@ -366,6 +417,7 @@ def run_config_from_mapping(
     _validate_llm_config(llm)
 
     return WebArenaRunConfig(
+        features=features,
         llm=llm,
         planner=planner,
         tracker=tracker,

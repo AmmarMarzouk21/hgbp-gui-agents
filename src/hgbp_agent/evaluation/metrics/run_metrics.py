@@ -41,6 +41,10 @@ class RunMetrics:
     heuristic_llm_calls: int = 0
     heuristic_actions_scored: int = 0
 
+    frontier_reviews: int = 0
+    frontier_new_actions: int = 0
+    frontier_reordered: int = 0
+
     @property
     def total_environment_actions(self) -> int:
         return self.exploration_actions + self.replay_actions
@@ -110,6 +114,9 @@ def finalize_agent_metrics(
     metrics.agent_runtime_seconds = agent_end_time - agent_start_time
 
     metrics.backtrack_count = controller.backtrack_count
+    metrics.frontier_reviews = controller.frontier_reviews
+    metrics.frontier_new_actions = controller.frontier_new_actions
+    metrics.frontier_reordered = controller.frontier_reordered
 
     known_states = controller.state_memory.all_states()
 

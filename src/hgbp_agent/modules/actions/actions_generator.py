@@ -64,6 +64,8 @@ class LLMActionGenerator:
     max_failed_paths: int = 10
     max_candidate_actions: int = 220
     max_selected_actions: int = 12
+    use_tracker: bool = True
+    use_heuristics: bool = True
 
     generation_calls: int = field(
         default=0,
@@ -209,6 +211,23 @@ class LLMActionGenerator:
         return response
 
     def _system_prompt(self) -> str:
+        tracker_guidance = (
+            "Tracker memory is a periodic historical summary and may be several "
+            "actions behind the current GUI. Treat it only as advisory context. "
+            "Never treat a tracker claim as evidence unless it is supported by "
+            "the current observation or recorded trajectory. "
+            "Use its learned lessons mainly to avoid repeating behavior that was "
+            "observed to be ineffective. "
+            "The current GUI observation and current trajectory always take "
+            "precedence over tracker memory. "
+            if self.use_tracker else ""
+        )
+        ordering_guidance = (
+            "Do not rank the retained candidates. "
+            "Candidate ranking is handled by a separate heuristic module. "
+            if self.use_heuristics
+            else "Sort the output candidates according to most promising. "
+        )
         return (
             "You are the action-space filtering module of a GUI agent. "
             "Use the exact user task as the primary objective. "
@@ -218,18 +237,10 @@ class LLMActionGenerator:
             "Use previous observations together with trajectory actions and the current "
             "observation to infer state changes and task progress; do not reason from "
             "the current observation in isolation. "
-            "Tracker memory is a periodic historical summary and may be several "
-            "actions behind the current GUI. Treat it only as advisory context. "
-            "Never treat a tracker claim as evidence unless it is supported by "
-            "the current observation or recorded trajectory. "
-            "Use its learned lessons mainly to avoid repeating behavior that was "
-            "observed to be ineffective. "
-            "The current GUI observation and current trajectory always take "
-            "precedence over tracker memory. "
-            "Keep only actions related to the current state and the current step, not full expected trajectory. "
-            "Do not rank the retained candidates. "
-            "Candidate ranking is handled by a separate heuristic module. "
-            "The plan is supporting context only and must not override the task. "
+            + tracker_guidance
+            + "Keep only actions related to the current state and the current step, not full expected trajectory. "
+            + ordering_guidance
+            + "The plan is supporting context only and must not override the task. "
             "The plan is generated at the beginning, they do not represent current state or progress. "
             "Return JSON only according to the schema in the user prompt."
         )
@@ -276,8 +287,7 @@ class LLMActionGenerator:
         Current observation:
         {current_observation}
 
-        Periodic Tracker Memory:
-        {context.tracker_text()}
+        {('Periodic Tracker Memory:' + chr(10) + context.tracker_text()) if self.use_tracker else ''}
         
         Candidate actions:
         {formatted_candidates}

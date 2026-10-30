@@ -62,6 +62,12 @@ class PipelineRunConfig:
     task_instruction: str
     max_dfs_decisions: int = 50
     task_id: int | None = None
+    use_tracker: bool = True
+    review_enabled: bool = False
+    review_failed_returns_threshold: int = 2
+    review_on_exhaustion: bool = True
+    review_max_reviews_per_state: int = 1
+    review_max_new_actions: int = 2
     print_observations: bool = True
     state_hash_size: int = 16
     strip_element_ids_from_state_id: bool = True
@@ -288,6 +294,11 @@ def run_pipeline(
     controller = OnlineDFSController(
         action_generator=action_generator,
         heuristic_scorer=heuristic_scorer,
+        review_enabled=config.review_enabled,
+        failed_returns_threshold=config.review_failed_returns_threshold,
+        review_on_exhaustion=config.review_on_exhaustion,
+        max_reviews_per_state=config.review_max_reviews_per_state,
+        max_new_actions=config.review_max_new_actions,
     )
 
     executor = Executor(
@@ -335,6 +346,7 @@ def run_pipeline(
         tracker_segment: list[TrackerTransition] = []
 
         force_tracker_update = False
+        just_backtracked = False
 
         last_completion_result: CompletionResult | None = None
 
@@ -368,7 +380,7 @@ def run_pipeline(
             action_generation_context = None
 
             if not completion_result.is_complete:
-                should_update_tracker = (
+                should_update_tracker = config.use_tracker and (
                     force_tracker_update
                     or len(tracker_segment) >= tracker.update_interval_actions
                 )
@@ -417,7 +429,9 @@ def run_pipeline(
                 state=state,
                 completion_result=completion_result,
                 action_generator_context=action_generation_context,
+                just_backtracked=just_backtracked,
             )
+            just_backtracked = False
             record_backtrack_decision(
                 metrics=metrics,
                 decision=decision,
@@ -641,7 +655,7 @@ def run_pipeline(
             state = execution_result.state
 
             if execution_result.mode == ExecutionMode.EXPLORE:
-                if execution_result.executed_action_records:
+                if config.use_tracker and execution_result.executed_action_records:
                     tracker_segment.append(
                         TrackerTransition(
                             previous_state=previous_state,
@@ -651,7 +665,8 @@ def run_pipeline(
                     )
 
             elif execution_result.mode == ExecutionMode.BACKTRACK_REPLAY:
-                force_tracker_update = True
+                force_tracker_update = config.use_tracker
+                just_backtracked = True
 
             if execution_result.done:
                 finalize_agent_metrics(

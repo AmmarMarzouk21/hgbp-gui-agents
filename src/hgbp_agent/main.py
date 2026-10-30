@@ -50,6 +50,7 @@ from hgbp_agent.modules.actions.valid_actions import (
 from hgbp_agent.modules.completion.completion_detector import LLMCompletionDetector
 from hgbp_agent.modules.heuristics.action_heuristic import (
     LLMActionHeuristic,
+    NoOpActionHeuristic,
 )
 from hgbp_agent.modules.planning.planner import LLMPlanner
 from hgbp_agent.modules.planning.task_plan import (
@@ -148,12 +149,15 @@ def run_webarena_task(
         action_generator = LLMActionGenerator(
             llm_client=llm_client,
             base_action_generator=valid_actions,
+            use_tracker=config.features.use_tracker,
+            use_heuristics=config.features.use_heuristics,
             **asdict(config.action_generator),
         )
 
-        heuristic_scorer = LLMActionHeuristic(
-            llm_client=llm_client,
-            **asdict(config.heuristic),
+        heuristic_scorer = (
+            LLMActionHeuristic(llm_client=llm_client, **asdict(config.heuristic))
+            if config.features.use_heuristics
+            else NoOpActionHeuristic()
         )
 
         return run_pipeline(
@@ -163,6 +167,20 @@ def run_webarena_task(
                 task_config_path=str(runtime_config_path),
                 task_instruction=task_instruction,
                 max_dfs_decisions=(config.max_dfs_decisions),
+                use_tracker=config.features.use_tracker,
+                review_enabled=config.features.frontier_reconsideration.enabled,
+                review_failed_returns_threshold=(
+                    config.features.frontier_reconsideration.failed_returns_threshold
+                ),
+                review_on_exhaustion=(
+                    config.features.frontier_reconsideration.review_on_exhaustion
+                ),
+                review_max_reviews_per_state=(
+                    config.features.frontier_reconsideration.max_reviews_per_state
+                ),
+                review_max_new_actions=(
+                    config.features.frontier_reconsideration.max_new_actions
+                ),
                 print_observations=(config.print_observations),
                 state_hash_size=(config.state_observer.hash_size),
                 strip_element_ids_from_state_id=(

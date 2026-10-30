@@ -113,6 +113,19 @@ class OnlineDFSController:
 
     bound_state_by_id: dict[str, GUIState] = field(default_factory=dict)
 
+    review_enabled: bool = False
+    failed_returns_threshold: int = 2
+    review_on_exhaustion: bool = True
+    max_reviews_per_state: int = 1
+    max_new_actions: int = 2
+
+    failed_returns: dict[str, int] = field(default_factory=dict)
+    reviews_by_state: dict[str, int] = field(default_factory=dict)
+    attempted_actions: dict[str, list[tuple[GUIAction, GUIState]]] = field(default_factory=dict)
+    frontier_reviews: int = 0
+    frontier_new_actions: int = 0
+    frontier_reordered: int = 0
+
     result: dict[tuple[str, GUIAction], str] = field(default_factory=dict)
     untried: dict[str, list[GUIAction]] = field(default_factory=dict)
     unbacktracked: dict[str, list[str]] = field(default_factory=dict)
@@ -130,6 +143,12 @@ class OnlineDFSController:
 
     def reset(self) -> None:
         self.result.clear()
+        self.failed_returns.clear()
+        self.reviews_by_state.clear()
+        self.attempted_actions.clear()
+        self.frontier_reviews = 0
+        self.frontier_new_actions = 0
+        self.frontier_reordered = 0
         self.untried.clear()
         self.unbacktracked.clear()
         self.state_memory.reset()
@@ -148,6 +167,8 @@ class OnlineDFSController:
         state: GUIState,
         completion_result: CompletionResult,
         action_generator_context: ActionGenerationContext | None,
+        *,
+        just_backtracked: bool = False,
     ) -> DFSDecision:
         """
         Main controller call.
@@ -231,12 +252,20 @@ class OnlineDFSController:
 
             self.unbacktracked.setdefault(state.state_id, [])
 
+        elif just_backtracked:
+            self.failed_returns[state.state_id] = (
+                self.failed_returns.get(state.state_id, 0) + 1
+            )
+            if self._should_reconsider_frontier(state.state_id):
+                self._reconsider_frontier(state, action_generator_context)
+
         if self.untried[state.state_id]:
             print("Controller: Untried actions available for state id:", state.state_id)
             print(
                 "Controller: Chosen action:", self.untried[state.state_id][0].to_raw()
             )
             action = self.untried[state.state_id].pop(0)
+            self.attempted_actions.setdefault(state.state_id, []).append((action, state))
 
             self._remember_pending_transition(
                 state_id=state.state_id,
@@ -293,6 +322,84 @@ class OnlineDFSController:
         return self._done_failure(
             state=state,
             reason="state exhausted and no backtracking target remains",
+        )
+
+    def _should_reconsider_frontier(self, state_id: str) -> bool:
+        if not self.review_enabled:
+            return False
+        if self.reviews_by_state.get(state_id, 0) >= self.max_reviews_per_state:
+            return False
+        return (
+            self.failed_returns.get(state_id, 0) >= self.failed_returns_threshold
+            or (self.review_on_exhaustion and not self.untried[state_id])
+        )
+
+    def _action_was_attempted(self, state: GUIState, action: GUIAction) -> bool:
+        """Exclude previously explored actions even when element IDs change."""
+        for old_action, old_state in self.attempted_actions.get(state.state_id, []):
+            try:
+                rebound = rebind_action(
+                    action=old_action, old_state=old_state, new_state=state
+                )
+            except ActionRebindingError:
+                if old_action.action_type != action.action_type or old_action.text != action.text:
+                    continue
+                try:
+                    old_element = old_state.elements[int(old_action.element_id)]
+                    new_element = state.elements[int(action.element_id)]
+                except (KeyError, ValueError, TypeError):
+                    continue
+                if (
+                    canonical_element_role(old_element.role) ==
+                    canonical_element_role(new_element.role)
+                    and normalize_element_text(old_element.name) ==
+                    normalize_element_text(new_element.name)
+                ):
+                    return True
+                continue
+            if rebound == action:
+                return True
+        return False
+
+    def _reconsider_frontier(
+        self, state: GUIState, context: ActionGenerationContext
+    ) -> None:
+        state_id = state.state_id
+        original = list(self.untried[state_id])
+        self.reviews_by_state[state_id] = (
+            self.reviews_by_state.get(state_id, 0) + 1
+        )
+        self.frontier_reviews += 1
+        print("Controller: Frontier review triggered:", state_id)
+        proposed = self._prepare_untried_actions(
+            state_id=state_id,
+            actions=self.action_generator.get_available_actions(state, context),
+        )
+        preferred: list[GUIAction] = []
+        new_count = 0
+        for action in proposed:
+            if self._action_was_attempted(state, action) or action in preferred:
+                continue
+            if action in original:
+                preferred.append(action)
+            elif new_count < self.max_new_actions:
+                preferred.append(action)
+                new_count += 1
+
+        # Keep every untried cached alternative, even if the LLM omits it.
+        merged = preferred + [a for a in original if a not in preferred]
+        scored = self.heuristic_scorer.score_actions(
+            state=state, actions=tuple(merged), context=context
+        )
+        updated = [item.action for item in scored] if scored else merged
+        self.frontier_new_actions += new_count
+        if [a for a in updated if a in original] != original:
+            self.frontier_reordered += 1
+        self.untried[state_id] = updated
+        print(
+            "Controller: Frontier review result:",
+            "new=", new_count,
+            "actions=", [a.to_raw() for a in updated],
         )
 
     def _record_backtrack_path(
