@@ -142,13 +142,21 @@ class OnlineDFSController:
         self.step_count = 0
         self.backtrack_count = 0
 
+    def invalidate_action_cache(self) -> int:
+        """Regenerate and re-score actions at all revisited states under a new plan.
+
+        Preserve the transition graph, backtracking targets, state memory,
+        failed branches, and current browser state.
+        """
+        invalidated = len(self.untried)
+        self.untried.clear()
+        return invalidated
+
     def next_decision(
         self,
         state: GUIState,
         completion_result: CompletionResult,
         action_generator_context: ActionGenerationContext | None,
-        *,
-        rescore_cached_frontier: bool = False,
     ) -> DFSDecision:
         """
         Main controller call.
@@ -231,27 +239,6 @@ class OnlineDFSController:
 
             self.unbacktracked.setdefault(state.state_id, [])
             
-        elif (
-            rescore_cached_frontier
-            and self.untried[state.state_id]
-        ):
-            scored_actions = self.heuristic_scorer.score_actions(
-                state=state,
-                actions=tuple(self.untried[state.state_id]),
-                context=action_generator_context,
-            )
-
-            self.untried[state.state_id] = [
-                item.action for item in scored_actions
-            ]
-
-            print(
-                "Controller: Re-scored remaining actions after replanning:",
-                [
-                    (item.action.to_raw(), item.score)
-                    for item in scored_actions
-                ],
-            )
 
         if self.untried[state.state_id]:
             print("Controller: Untried actions available for state id:", state.state_id)

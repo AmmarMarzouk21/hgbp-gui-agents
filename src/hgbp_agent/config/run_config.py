@@ -35,7 +35,8 @@ class PlannerRunConfig:
 @dataclass(frozen=True)
 class ReplanningRunConfig:
     enabled: bool = False
-    backtrack_threshold: int = 2
+    backtrack_threshold: int = 3
+    action_threshold: int = 10
     max_replans: int = 2
 
 
@@ -343,6 +344,14 @@ def run_config_from_mapping(
     ):
         raise ValueError(
             "replanning.backtrack_threshold must be positive."
+        )
+
+    if (
+        type(replanning.action_threshold) is not int
+        or replanning.action_threshold <= 0
+    ):
+        raise ValueError(
+            "replanning.action_threshold must be positive."
         )
 
     if (

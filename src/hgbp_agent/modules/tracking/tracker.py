@@ -37,6 +37,8 @@ class TrackerResult:
     current_situation: str
     next_objective: str
     lessons: tuple[str, ...]
+    plan_needs_revision: bool = False
+    plan_revision_reason: str = ""
 
     def as_text(self) -> str:
         lessons = (
@@ -50,6 +52,8 @@ class TrackerResult:
             f"Recent trajectory assessment: {self.recent_assessment}\n"
             f"Current situation: {self.current_situation}\n"
             f"Next objective: {self.next_objective}\n"
+            f"Plan revision requested: {self.plan_needs_revision}\n"
+            f"Plan revision reason: {self.plan_revision_reason or 'None'}\n"
             f"Learned lessons:\n{lessons}"
         )
 
@@ -194,7 +198,12 @@ class LLMTracker:
             "Do not mention element IDs. "
             "Do not tell the agent to click or type something. "
             "Do not decide whether the overall task is complete. "
-            "Do not decide to backtrack or replan. "
+            "Do not decide to backtrack. "
+            "Assess whether the high-level plan itself needs revision, based "
+            "on observed strategic failures, contradictions, or repeated lack "
+            "of progress. Do not request revision merely because an action "
+            "failed or backtracking occurred. Provide a concrete reason "
+            "supported by the observations when revision is needed. "
 
             "The next objective must describe one desired high-level outcome, "
             "not a concrete GUI action sequence. "
@@ -270,7 +279,9 @@ class LLMTracker:
 
             "lessons": [
                 "short durable evidence-backed lesson learned from observed behavior"
-            ]
+            ],
+            "plan_needs_revision": false,
+            "plan_revision_reason": "Evidence for revising the high-level approach, or empty when false"
             }}
 
             Rules:
@@ -290,6 +301,13 @@ class LLMTracker:
             - Lessons describe only demonstrated facts or failed/successful attempts.
             - Do not turn ambiguity into a factual rule.
             - Do not guess which untried alternative will work.
+            - Set plan_needs_revision to true only if evidence indicates the
+              current high-level approach is ineffective, contradicted, or
+              persistently unable to make progress toward the original task.
+            - Do not request revision simply because of an isolated action
+              failure, a routine tracker update, or normal DFS backtracking.
+            - When plan_needs_revision is true, give an evidence-based reason.
+            - Otherwise set it to false and leave plan_revision_reason empty.
             - next_objective must not specify clicks, element IDs, or exact
             action sequences.
             """
@@ -447,12 +465,23 @@ class LLMTracker:
                 if len(lessons) >= self.max_lessons:
                     break
 
+        raw_revision_flag = data.get("plan_needs_revision", False)
+        raw_revision_reason = data.get("plan_revision_reason", "")
+        revision_reason = (
+            self._clean_text(raw_revision_reason, max_chars=300)
+            if isinstance(raw_revision_reason, str)
+            else ""
+        )
+        plan_needs_revision = raw_revision_flag is True and bool(revision_reason)
+
         return TrackerResult(
             overall_assessment=overall_assessment,
             recent_assessment=recent_assessment,
             current_situation=current_situation,
             next_objective=next_objective,
             lessons=tuple(lessons),
+            plan_needs_revision=plan_needs_revision,
+            plan_revision_reason=revision_reason if plan_needs_revision else "",
         )
 
     def _fallback_result(

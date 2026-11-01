@@ -72,7 +72,8 @@ class PipelineRunConfig:
     state_difference_tolerance: float = 0.05
     
     replanning_enabled: bool = False
-    replanning_backtrack_threshold: int = 2
+    replanning_backtrack_threshold: int = 3
+    replanning_action_threshold: int = 10
     max_replans: int = 2
 
 
@@ -344,15 +345,13 @@ def run_pipeline(
         
         replans_done = 0
         last_replan_backtrack_count = 0
+        last_replan_action_count = 0
 
         for decision_index in range(1, config.max_dfs_decisions + 1):
             print("=" * 100)
             print(f"\n--- DFS Decision {decision_index} ---")
             print("=" * 100)
             
-            returned_after_backtrack = force_tracker_update
-            rescore_cached_frontier = False
-
             if config.print_observations:
                 print("Current Observation:", state.observation_text)
 
@@ -378,9 +377,23 @@ def run_pipeline(
             action_generation_context = None
 
             if not completion_result.is_complete:
+                backtrack_limit_reached = (
+                    controller.backtrack_count - last_replan_backtrack_count
+                    >= config.replanning_backtrack_threshold
+                )
+                action_limit_reached = (
+                    controller.step_count - last_replan_action_count
+                    >= config.replanning_action_threshold
+                )
+
                 should_update_tracker = (
                     force_tracker_update
                     or len(tracker_segment) >= tracker.update_interval_actions
+                    or (
+                        config.replanning_enabled
+                        and replans_done < config.max_replans
+                        and (backtrack_limit_reached or action_limit_reached)
+                    )
                 )
 
                 if should_update_tracker:
@@ -413,20 +426,43 @@ def run_pipeline(
                     tracker_segment.clear()
                     force_tracker_update = False
                     
+                tracker_requests_revision = (
+                    should_update_tracker
+                    and tracker_result is not None
+                    and tracker_result.plan_needs_revision
+                )
+
                 if (
                     config.replanning_enabled
-                    and returned_after_backtrack
+                    and should_update_tracker
                     and replans_done < config.max_replans
                     and (
-                        controller.backtrack_count - last_replan_backtrack_count
-                        >= config.replanning_backtrack_threshold
+                        tracker_requests_revision
+                        or backtrack_limit_reached
+                        or action_limit_reached
                     )
-                    and controller.get_untried_count(state.state_id) > 0
                 ):
                     replans_done += 1
                     metrics.replanning_attempts += 1
 
+                    if tracker_requests_revision:
+                        metrics.replanning_trigger_tracker += 1
+                    if backtrack_limit_reached:
+                        metrics.replanning_trigger_backtracks += 1
+                    if action_limit_reached:
+                        metrics.replanning_trigger_actions += 1
+
                     last_replan_backtrack_count = controller.backtrack_count
+                    last_replan_action_count = controller.step_count
+
+                    triggers = [
+                        name for name, triggered in (
+                            ("tracker", tracker_requests_revision),
+                            ("backtracks", backtrack_limit_reached),
+                            ("actions", action_limit_reached),
+                        ) if triggered
+                    ]
+                    print("Replanning triggered by:", ", ".join(triggers))
 
                     recent_failures = controller.failure_memory.failed_paths[-3:]
 
@@ -443,6 +479,7 @@ def run_pipeline(
                     ) or "None."
 
                     replanning_context = (
+                        f"Trigger: {', '.join(triggers)}\n\n"
                         f"Previous plan:\n{plan.as_text()}\n\n"
                         f"Tracker assessment:\n"
                         f"{tracker_result.as_text() if tracker_result else 'Unavailable'}\n\n"
@@ -462,10 +499,15 @@ def run_pipeline(
                         if revised_plan.as_text() != plan.as_text():
                             plan = revised_plan
                             metrics.replanning_changes += 1
-                            rescore_cached_frontier = True
+                            invalidated = controller.invalidate_action_cache()
+                            metrics.replanning_frontier_invalidations += 1
+                            metrics.replanning_states_invalidated += invalidated
 
                             print("Updated plan:")
                             print(plan.as_text())
+                            print("Invalidated cached action frontiers:", invalidated)
+                        else:
+                            print("Replanning retained the plan and cached actions.")
 
                 action_generation_context = build_action_generation_context(
                     task_instruction=config.task_instruction,
@@ -481,7 +523,6 @@ def run_pipeline(
                 state=state,
                 completion_result=completion_result,
                 action_generator_context=action_generation_context,
-                rescore_cached_frontier=rescore_cached_frontier,
             )
             record_backtrack_decision(
                 metrics=metrics,

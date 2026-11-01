@@ -174,6 +174,7 @@ def run_webarena_task(
                 state_difference_tolerance=(config.recovery.state_difference_tolerance),
                 replanning_enabled=config.replanning.enabled,
                 replanning_backtrack_threshold=config.replanning.backtrack_threshold,
+                replanning_action_threshold=config.replanning.action_threshold,
                 max_replans=config.replanning.max_replans,
             ),
             plan=plan,

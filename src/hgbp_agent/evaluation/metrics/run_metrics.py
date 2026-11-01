@@ -43,6 +43,11 @@ class RunMetrics:
     
     replanning_attempts: int = 0
     replanning_changes: int = 0
+    replanning_frontier_invalidations: int = 0
+    replanning_states_invalidated: int = 0
+    replanning_trigger_tracker: int = 0
+    replanning_trigger_backtracks: int = 0
+    replanning_trigger_actions: int = 0
 
     @property
     def total_environment_actions(self) -> int:
