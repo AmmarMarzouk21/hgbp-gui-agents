@@ -23,9 +23,6 @@ from hgbp_agent.modules.actions.action_generator_context import (
 from hgbp_agent.modules.actions.actions_generator import (
     ActionGeneratorProtocol,
 )
-from hgbp_agent.modules.heuristics.action_heuristic import (
-    ActionHeuristicProtocol,
-)
 from hgbp_agent.modules.completion.completion_context import (
     CompletionContext,
 )
@@ -41,6 +38,9 @@ from hgbp_agent.modules.execution.executor import (
     ExecutionMode,
     ExecutionResult,
     Executor,
+)
+from hgbp_agent.modules.heuristics.action_heuristic import (
+    ActionHeuristicProtocol,
 )
 from hgbp_agent.modules.memory.episode_trace import EpisodeTrace
 from hgbp_agent.modules.memory.execution_memory import ExecutionMemory
@@ -70,6 +70,10 @@ class PipelineRunConfig:
     reset_trace_on_backtrack: bool = True
     stop_replay_if_env_done: bool = True
     state_difference_tolerance: float = 0.05
+    
+    replanning_enabled: bool = False
+    replanning_backtrack_threshold: int = 2
+    max_replans: int = 2
 
 
 ValidatorStatus = Literal[
@@ -337,11 +341,17 @@ def run_pipeline(
         force_tracker_update = False
 
         last_completion_result: CompletionResult | None = None
+        
+        replans_done = 0
+        last_replan_backtrack_count = 0
 
         for decision_index in range(1, config.max_dfs_decisions + 1):
             print("=" * 100)
             print(f"\n--- DFS Decision {decision_index} ---")
             print("=" * 100)
+            
+            returned_after_backtrack = force_tracker_update
+            rescore_cached_frontier = False
 
             if config.print_observations:
                 print("Current Observation:", state.observation_text)
@@ -402,6 +412,60 @@ def run_pipeline(
 
                     tracker_segment.clear()
                     force_tracker_update = False
+                    
+                if (
+                    config.replanning_enabled
+                    and returned_after_backtrack
+                    and replans_done < config.max_replans
+                    and (
+                        controller.backtrack_count - last_replan_backtrack_count
+                        >= config.replanning_backtrack_threshold
+                    )
+                    and controller.get_untried_count(state.state_id) > 0
+                ):
+                    replans_done += 1
+                    metrics.replanning_attempts += 1
+
+                    last_replan_backtrack_count = controller.backtrack_count
+
+                    recent_failures = controller.failure_memory.failed_paths[-3:]
+
+                    failed_paths_text = "\n".join(
+                        f"- {record.reason}: "
+                        + "; ".join(
+                            record.failed_branch_descriptions[-4:]
+                            or tuple(
+                                action.to_raw()
+                                for action in record.failed_branch_actions[-4:]
+                            )
+                        )
+                        for record in recent_failures
+                    ) or "None."
+
+                    replanning_context = (
+                        f"Previous plan:\n{plan.as_text()}\n\n"
+                        f"Tracker assessment:\n"
+                        f"{tracker_result.as_text() if tracker_result else 'Unavailable'}\n\n"
+                        f"Recently failed branches:\n{failed_paths_text}"
+                    )
+
+                    try:
+                        revised_plan = planner.plan(
+                            task_instruction=config.task_instruction,
+                            initial_observation=state.observation_text,
+                            initial_url=state.url,
+                            replanning_context=replanning_context,
+                        )
+                    except (ValueError, TypeError) as exc:
+                        print("Replanning failed; retaining previous plan:", exc)
+                    else:
+                        if revised_plan.as_text() != plan.as_text():
+                            plan = revised_plan
+                            metrics.replanning_changes += 1
+                            rescore_cached_frontier = True
+
+                            print("Updated plan:")
+                            print(plan.as_text())
 
                 action_generation_context = build_action_generation_context(
                     task_instruction=config.task_instruction,
@@ -417,6 +481,7 @@ def run_pipeline(
                 state=state,
                 completion_result=completion_result,
                 action_generator_context=action_generation_context,
+                rescore_cached_frontier=rescore_cached_frontier,
             )
             record_backtrack_decision(
                 metrics=metrics,

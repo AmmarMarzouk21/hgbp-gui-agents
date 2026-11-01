@@ -68,6 +68,8 @@ class LLMPlanner:
         task_instruction: str,
         initial_observation: str | None = None,
         initial_url: str | None = None,
+        *,
+        replanning_context: str | None = None,
     ) -> TaskPlan:
         system_prompt = self._system_prompt()
 
@@ -75,6 +77,7 @@ class LLMPlanner:
             task_instruction=task_instruction,
             initial_observation=initial_observation,
             initial_url=initial_url,
+            replanning_context=replanning_context,
         )
 
         # print("--- LLM Planner System Prompt ---")
@@ -152,21 +155,38 @@ class LLMPlanner:
         task_instruction: str,
         initial_observation: str | None,
         initial_url: str | None,
+        replanning_context: str | None = None,
+
     ) -> str:
         context_block = self._build_website_context(
             initial_observation=initial_observation,
             initial_url=initial_url,
         )
 
-        return textwrap.dedent(f"""
-            Original task:
-            {task_instruction}
+        schema = PLANNER_PROMPT.format(MAX_STEPS=self.max_steps)
 
-            Website context:
-            {context_block}
+        if not replanning_context:
+            return textwrap.dedent(f"""
+                Original task:
+                {task_instruction}
 
-            {PLANNER_PROMPT.format(MAX_STEPS=self.max_steps)}
-            """).strip()
+                Website context:
+                {context_block}
+
+                {schema}
+                """).strip()
+
+        return (
+            f"Original task:\n{task_instruction}\n\n"
+            f"Website context:\n{context_block}\n\n"
+            f"Replanning context:\n{replanning_context}\n\n"
+            "Revise the previous plan using the current GUI evidence "
+            "and information from unsuccessful exploration.\n"
+            "Preserve objectives supported by completed work.\n"
+            "Avoid repeating ineffective approaches.\n"
+            "Return only the remaining high-level objectives.\n\n"
+            f"{schema}"
+        )
 
     def _build_website_context(
         self,

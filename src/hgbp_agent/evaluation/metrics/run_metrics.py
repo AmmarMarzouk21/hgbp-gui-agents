@@ -40,6 +40,9 @@ class RunMetrics:
     heuristic_scoring_calls: int = 0
     heuristic_llm_calls: int = 0
     heuristic_actions_scored: int = 0
+    
+    replanning_attempts: int = 0
+    replanning_changes: int = 0
 
     @property
     def total_environment_actions(self) -> int:

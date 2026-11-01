@@ -31,6 +31,12 @@ class PlannerRunConfig:
     max_steps: int = 4
     max_context_elements: int = 60
     max_step_chars: int = 240
+    
+@dataclass(frozen=True)
+class ReplanningRunConfig:
+    enabled: bool = False
+    backtrack_threshold: int = 2
+    max_replans: int = 2
 
 
 @dataclass(frozen=True)
@@ -151,6 +157,10 @@ class WebArenaRunConfig:
     llm: LLMRunConfig = field(default_factory=LLMRunConfig)
 
     planner: PlannerRunConfig = field(default_factory=PlannerRunConfig)
+    
+    replanning: ReplanningRunConfig = field(
+        default_factory=ReplanningRunConfig
+    )
 
     completion_detector: CompletionDetectorRunConfig = field(
         default_factory=CompletionDetectorRunConfig
@@ -227,6 +237,7 @@ def run_config_from_mapping(
     allowed_fields = {
         "llm",
         "planner",
+        "replanning",
         "completion_detector",
         "tracker",
         "action_generator",
@@ -266,6 +277,12 @@ def run_config_from_mapping(
         data=data,
         name="planner",
         config_type=PlannerRunConfig,
+    )
+    
+    replanning = _build_section(
+        data=data,
+        name="replanning",
+        config_type=ReplanningRunConfig,
     )
     
     tracker = _build_section(
@@ -316,6 +333,25 @@ def run_config_from_mapping(
 
     if not use_planner and not plan_steps:
         raise ValueError("use_planner=false requires " "at least one plan step.")
+    
+    if not isinstance(replanning.enabled, bool):
+        raise TypeError("replanning.enabled must be boolean.")
+
+    if (
+        type(replanning.backtrack_threshold) is not int
+        or replanning.backtrack_threshold <= 0
+    ):
+        raise ValueError(
+            "replanning.backtrack_threshold must be positive."
+        )
+
+    if (
+        type(replanning.max_replans) is not int
+        or replanning.max_replans < 0
+    ):
+        raise ValueError(
+            "replanning.max_replans must be non-negative."
+        )
 
     max_dfs_decisions = _read_positive_int(
         data,
@@ -368,6 +404,7 @@ def run_config_from_mapping(
     return WebArenaRunConfig(
         llm=llm,
         planner=planner,
+        replanning=replanning,
         tracker=tracker,
         completion_detector=completion_detector,
         action_generator=action_generator,

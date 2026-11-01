@@ -127,7 +127,6 @@ class OnlineDFSController:
     step_count: int = 0
     backtrack_count: int = 0
 
-
     def reset(self) -> None:
         self.result.clear()
         self.untried.clear()
@@ -148,6 +147,8 @@ class OnlineDFSController:
         state: GUIState,
         completion_result: CompletionResult,
         action_generator_context: ActionGenerationContext | None,
+        *,
+        rescore_cached_frontier: bool = False,
     ) -> DFSDecision:
         """
         Main controller call.
@@ -178,8 +179,7 @@ class OnlineDFSController:
             )
         if action_generator_context is None:
             raise ValueError(
-                "action_generator_context is required "
-                "when the task is incomplete."
+                "action_generator_context is required " "when the task is incomplete."
             )
 
         if state.state_id not in self.untried:
@@ -230,6 +230,28 @@ class OnlineDFSController:
             )
 
             self.unbacktracked.setdefault(state.state_id, [])
+            
+        elif (
+            rescore_cached_frontier
+            and self.untried[state.state_id]
+        ):
+            scored_actions = self.heuristic_scorer.score_actions(
+                state=state,
+                actions=tuple(self.untried[state.state_id]),
+                context=action_generator_context,
+            )
+
+            self.untried[state.state_id] = [
+                item.action for item in scored_actions
+            ]
+
+            print(
+                "Controller: Re-scored remaining actions after replanning:",
+                [
+                    (item.action.to_raw(), item.score)
+                    for item in scored_actions
+                ],
+            )
 
         if self.untried[state.state_id]:
             print("Controller: Untried actions available for state id:", state.state_id)
