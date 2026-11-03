@@ -58,7 +58,12 @@ class WebArenaAdapter:
         self.terminated: bool = False
         self.truncated: bool = False
 
-    def reset(self, task_config_path: str) -> Any:
+    def reset(
+        self,
+        task_config_path: str,
+        *,
+        clear_bookmarks: bool = True,
+    ) -> Any:
         """
         Reset WebArena task and return initial observation.
         """
@@ -72,7 +77,7 @@ class WebArenaAdapter:
             [],
         )
 
-        if "shopping_admin" in sites:
+        if clear_bookmarks and "shopping_admin" in sites:
             self._clear_shopping_admin_ui_state()
 
         self.last_observation = None

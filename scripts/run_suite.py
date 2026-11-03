@@ -190,11 +190,21 @@ def main() -> int:
     )
     
 
-    # Reset Docker once before starting the suite
-    subprocess.run(
-        ["bash", str(REPOSITORY_ROOT / "scripts/reset_docker_container.sh")],
-        check=True,
+    with config_path.open("r", encoding="utf-8") as f:
+        pipeline_config = json.load(f)
+
+    reset_docker_each_task = pipeline_config.get(
+        "reset_docker_container", False
     )
+
+    if not reset_docker_each_task:
+        subprocess.run(
+            [
+                "bash",
+                str(REPOSITORY_ROOT / "scripts/reset_docker_container.sh"),
+            ],
+            check=True,
+        )
 
     results: list[dict[str, object]] = []
 

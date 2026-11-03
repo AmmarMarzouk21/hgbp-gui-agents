@@ -188,7 +188,13 @@ def run_webarena_task(
                 ),
                 strip_focus_flags=(config.state_observer.strip_focus_flags),
                 reset_trace_on_backtrack=(config.recovery.reset_trace_on_backtrack),
-                stop_replay_if_env_done=(config.recovery.stop_replay_if_env_done),
+                clear_bookmarks_on_initial_reset=(
+                    config.recovery.clear_bookmarks_on_initial_reset
+                ),
+                clear_bookmarks_on_backtrack_reset=(
+                    config.recovery.clear_bookmarks_on_backtrack_reset
+                ),
+                allow_state_mismatch=config.recovery.allow_state_mismatch,
                 state_difference_tolerance=(config.recovery.state_difference_tolerance),
             ),
             plan=plan,
@@ -243,17 +249,6 @@ def pre_run_scripts(
             [
                 "bash",
                 str(scripts_directory / "reset_docker_container.sh"),
-            ],
-            check=True,
-        )
-
-    if config.reset_ui_state:
-        print("Resetting UI state...")
-
-        subprocess.run(
-            [
-                "bash",
-                str(scripts_directory / "reset_ui_state.sh"),
             ],
             check=True,
         )
