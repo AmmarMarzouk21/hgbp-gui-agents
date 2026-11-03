@@ -98,13 +98,19 @@ class Executor:
     reset_trace_on_backtrack: bool = True
     stop_replay_if_env_done: bool = True
     state_difference_tolerance: float = 0.05
+    clear_bookmarks_on_initial_reset: bool = True
+    clear_bookmarks_on_backtrack_reset: bool = True
+    allow_state_mismatch: bool = True
 
     def reset_to_initial_state(self) -> ExecutionResult:
         """
         Reset the task and return the initial GUIState.
         Use this once at the beginning of a run.
         """
-        observation = self.adapter.reset(self.task_config_path)
+        observation = self.adapter.reset(
+            self.task_config_path,
+            clear_bookmarks=self.clear_bookmarks_on_initial_reset,
+        )
 
         if self.episode_trace is not None:
             self.episode_trace.reset()
@@ -237,7 +243,10 @@ class Executor:
             )
 
         # Reset WebArena to its clean initial logged-in state.
-        initial_observation = self.adapter.reset(self.task_config_path)
+        initial_observation = self.adapter.reset(
+            self.task_config_path,
+            clear_bookmarks=self.clear_bookmarks_on_backtrack_reset,
+        )
 
         if self.episode_trace is not None and self.reset_trace_on_backtrack:
             self.episode_trace.reset()
@@ -372,7 +381,11 @@ class Executor:
                 print("State mismatch during replay:")
                 print("\n".join(diff))
 
-                if same_url and difference <= self.state_difference_tolerance:
+                if (
+                    self.allow_state_mismatch
+                    and same_url
+                    and difference <= self.state_difference_tolerance
+                ):
                     print(
                         "Executor: Accepting replay state "
                         "as approximately equivalent."
