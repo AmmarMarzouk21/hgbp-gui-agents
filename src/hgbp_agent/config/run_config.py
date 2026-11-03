@@ -21,6 +21,7 @@ class LLMRunConfig:
     timeout_seconds: int = 300
     seed: int = 42
 
+
 @dataclass(frozen=True)
 class PlannerRunConfig:
     temperature: float = 0.0
@@ -110,8 +111,11 @@ class StateObserverRunConfig:
 @dataclass(frozen=True)
 class RecoveryRunConfig:
     reset_trace_on_backtrack: bool = True
-    stop_replay_if_env_done: bool = True
 
+    clear_bookmarks_on_initial_reset: bool = True
+    clear_bookmarks_on_backtrack_reset: bool = True
+
+    allow_state_mismatch: bool = True
     state_difference_tolerance: float = 0.05
 
 
@@ -156,7 +160,6 @@ class WebArenaRunConfig:
     sleep_after_execution_seconds: float = 10.0
 
     reset_docker_container: bool = False
-    reset_ui_state: bool = False
 
 
 T = TypeVar("T")
@@ -177,7 +180,7 @@ def load_run_config(
         data = json.load(file)
 
     if not isinstance(data, dict):
-        raise ValueError("Run config must be a JSON object: " f"{path}")
+        raise TypeError("Run config must be a JSON object: " f"{path}")
 
     return run_config_from_mapping(data)
 
@@ -205,7 +208,6 @@ def run_config_from_mapping(
         "viewport_height",
         "sleep_after_execution_seconds",
         "reset_docker_container",
-        "reset_ui_state",
     }
 
     unknown_fields = set(data) - allowed_fields
@@ -253,6 +255,13 @@ def run_config_from_mapping(
         config_type=RecoveryRunConfig,
     )
 
+    if (
+        isinstance(recovery.state_difference_tolerance, bool)
+        or not isinstance(recovery.state_difference_tolerance, (int, float))
+        or not 0 <= recovery.state_difference_tolerance <= 1
+    ):
+        raise ValueError("state_difference_tolerance must be between 0 and 1")
+
     plan_steps = _read_plan_steps(data.get("plan_steps"))
 
     use_planner = _read_bool(
@@ -279,7 +288,7 @@ def run_config_from_mapping(
         raw_webarena_root,
         str,
     ):
-        raise ValueError("webarena_root must be a string.")
+        raise TypeError("webarena_root must be a string.")
 
     observation_type = data.get(
         "observation_type",
@@ -290,7 +299,7 @@ def run_config_from_mapping(
         observation_type,
         str,
     ):
-        raise ValueError("observation_type must be a string.")
+        raise TypeError("observation_type must be a string.")
 
     viewport_width = _read_positive_int(
         data,
@@ -348,11 +357,6 @@ def run_config_from_mapping(
             "reset_docker_container",
             default=False,
         ),
-        reset_ui_state=_read_bool(
-            data,
-            "reset_ui_state",
-            default=False,
-        ),
     )
 
 
@@ -368,7 +372,7 @@ def _build_section(
     )
 
     if not isinstance(raw, dict):
-        raise ValueError(f"{name!r} must be an object.")
+        raise TypeError(f"{name!r} must be an object.")
 
     try:
         return config_type(**raw)
@@ -386,7 +390,7 @@ def _build_valid_actions_config(
     )
 
     if not isinstance(raw, dict):
-        raise ValueError("'valid_actions' must be " "an object.")
+        raise TypeError("'valid_actions' must be " "an object.")
 
     values = dict(raw)
 
@@ -426,7 +430,7 @@ def _read_plan_steps(
         return None
 
     if not isinstance(value, list):
-        raise ValueError("plan_steps must be null " "or a list of strings.")
+        raise TypeError("plan_steps must be null " "or a list of strings.")
 
     if not all(isinstance(step, str) for step in value):
         raise ValueError("Every plan step must be " "a string.")
@@ -451,7 +455,7 @@ def _read_bool(
         value,
         bool,
     ):
-        raise ValueError(f"{name!r} must be boolean.")
+        raise TypeError(f"{name!r} must be boolean.")
 
     return value
 
