@@ -70,11 +70,6 @@ def apply_cli_overrides(
             if args.reset_docker_container is not None
             else base.reset_docker_container
         ),
-        reset_ui_state=(
-            args.reset_ui_state
-            if args.reset_ui_state is not None
-            else base.reset_ui_state
-        ),
     )
 
     if not config.use_planner and not config.plan_steps:
@@ -198,16 +193,6 @@ def parse_args() -> argparse.Namespace:
             "Reset the Docker container for the WebArena task. "
             "Use --reset-docker-container or "
             "--no-reset-docker-container."
-        ),
-    )
-    parser.add_argument(
-        "--reset-ui-state",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help=(
-            "Reset the UI state for the WebArena task. "
-            "Use --reset-ui-state or "
-            "--no-reset-ui-state."
         ),
     )
     return parser.parse_args()

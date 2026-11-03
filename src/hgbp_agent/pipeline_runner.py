@@ -59,7 +59,9 @@ class PipelineRunConfig:
     strip_focus_flags: bool = True
 
     reset_trace_on_backtrack: bool = True
-    stop_replay_if_env_done: bool = True
+    clear_bookmarks_on_initial_reset: bool = True
+    clear_bookmarks_on_backtrack_reset: bool = True
+    allow_state_mismatch: bool = True
     state_difference_tolerance: float = 0.05
 
 
@@ -260,8 +262,10 @@ def run_pipeline(
         task_config_path=(config.task_config_path),
         episode_trace=episode_trace,
         reset_trace_on_backtrack=(config.reset_trace_on_backtrack),
-        stop_replay_if_env_done=(config.stop_replay_if_env_done),
         state_difference_tolerance=(config.state_difference_tolerance),
+        clear_bookmarks_on_initial_reset=(config.clear_bookmarks_on_initial_reset),
+        clear_bookmarks_on_backtrack_reset=(config.clear_bookmarks_on_backtrack_reset),
+        allow_state_mismatch=(config.allow_state_mismatch)
     )
 
     try:
