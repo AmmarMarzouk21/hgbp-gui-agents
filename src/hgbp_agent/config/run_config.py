@@ -21,6 +21,7 @@ class LLMRunConfig:
     timeout_seconds: int = 300
     seed: int = 42
 
+
 @dataclass(frozen=True)
 class PlannerRunConfig:
     temperature: float = 0.0
@@ -148,8 +149,11 @@ class StateObserverRunConfig:
 @dataclass(frozen=True)
 class RecoveryRunConfig:
     reset_trace_on_backtrack: bool = True
-    stop_replay_if_env_done: bool = True
 
+    clear_bookmarks_on_initial_reset: bool = True
+    clear_bookmarks_on_backtrack_reset: bool = True
+
+    allow_state_mismatch: bool = True
     state_difference_tolerance: float = 0.05
 
 
@@ -206,7 +210,6 @@ class WebArenaRunConfig:
     sleep_after_execution_seconds: float = 10.0
 
     reset_docker_container: bool = False
-    reset_ui_state: bool = False
 
 
 T = TypeVar("T")
@@ -258,7 +261,6 @@ def run_config_from_mapping(
         "viewport_height",
         "sleep_after_execution_seconds",
         "reset_docker_container",
-        "reset_ui_state",
     }
 
     unknown_fields = set(data) - allowed_fields
@@ -323,6 +325,13 @@ def run_config_from_mapping(
         name="recovery",
         config_type=RecoveryRunConfig,
     )
+
+    if (
+        isinstance(recovery.state_difference_tolerance, bool)
+        or not isinstance(recovery.state_difference_tolerance, (int, float))
+        or not 0 <= recovery.state_difference_tolerance <= 1
+    ):
+        raise ValueError("state_difference_tolerance must be between 0 and 1")
 
     plan_steps = _read_plan_steps(data.get("plan_steps"))
 
@@ -447,11 +456,6 @@ def run_config_from_mapping(
         reset_docker_container=_read_bool(
             data,
             "reset_docker_container",
-            default=False,
-        ),
-        reset_ui_state=_read_bool(
-            data,
-            "reset_ui_state",
             default=False,
         ),
     )
