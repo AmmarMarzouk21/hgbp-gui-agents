@@ -82,17 +82,55 @@ class LLMCompletionDetector:
         self,
         context: CompletionContext,
     ) -> CompletionResult:
-        response = self.llm_client.chat(
-            system_prompt=self._system_prompt(),
-            user_prompt=self._user_prompt(context),
-            temperature=self.temperature,
-            max_tokens=self.max_tokens,
-            top_p=self.top_p,
-            reasoning_effort=self.reasoning_effort,
-            module="completion_detector",
-            phase="agent",
+        system_prompt = self._system_prompt()
+        user_prompt = self._user_prompt(context)
+
+        attempt_configs = [
+            (self.reasoning_effort, self.temperature, self.max_tokens),
+            (self.reasoning_effort, 0.2, 25000),
+            ("low", self.temperature, self.max_tokens),
+        ]
+
+        for attempt, (reasoning_effort, temperature, max_tokens) in enumerate(
+            attempt_configs, start=1
+        ):
+            try:
+                response = self.llm_client.chat(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    top_p=self.top_p,
+                    reasoning_effort=reasoning_effort,
+                    module="completion_detector",
+                    phase="agent",
+                )
+
+                return self._parse_response(response)
+
+            except Exception as exc:
+                print(
+                    f"Completion Detector: Attempt {attempt}/3 "
+                    f"failed (temperature={temperature}, "
+                    f"reasoning={reasoning_effort}, "
+                    f"max_tokens={max_tokens}): "
+                    f"{type(exc).__name__}: {str(exc)[:500]}",
+                    flush=True,
+                )
+
+        print(
+            "Completion Detector: All three attempts failed. "
+            "Returning incomplete and continuing DFS.",
+            flush=True,
         )
-        return self._parse_response(response)
+
+        return CompletionResult(
+            is_complete=False,
+            completion_confidence=0.0,
+            reason="Completion detection failed after three attempts.",
+            final_answer=None,
+        )
+
 
     def _system_prompt(self) -> str:
         return (
