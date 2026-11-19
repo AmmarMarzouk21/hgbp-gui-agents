@@ -44,7 +44,8 @@ class WebArenaAdapter:
         env: ScriptBrowserEnv,
     ):
         self.env = env
-
+        self.env.get_page_client = self._get_page_client
+        
         self.action_parser = create_id_based_action
         self.evaluator_factory = evaluator_router
 
@@ -57,6 +58,30 @@ class WebArenaAdapter:
         self.last_reward: float = 0.0
         self.terminated: bool = False
         self.truncated: bool = False
+        
+    
+    def _get_page_client(self, page: Any) -> Any:
+        """
+        Return the existing CDP session or create one
+        for a newly opened page.
+        """
+        if page is None:
+            return None
+
+        client = getattr(page, "client", None)
+
+        if client is None:
+            client = page.context.new_cdp_session(page)
+            client.send("Accessibility.enable")
+            page.client = client
+
+            print(
+                "WebArenaAdapter: Created missing page CDP session.",
+                flush=True,
+            )
+
+        return client
+
 
     def reset(
         self,
