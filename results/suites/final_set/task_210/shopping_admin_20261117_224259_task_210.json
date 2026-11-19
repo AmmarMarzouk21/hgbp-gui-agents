@@ -1,0 +1,401 @@
+{
+  "schema_version": 1,
+  "run_id": "shopping_admin_20261117_224259_task_210",
+  "started_at_utc": "2026-11-18T07:02:38.475783+00:00",
+  "finished_at_utc": "2026-11-18T07:04:08.670790+00:00",
+  "experiment": {
+    "code_git": {
+      "branch": "replanning",
+      "commit": "72f9866750b6fd210ed8e472b652ee4bc3e00e53"
+    },
+    "webarena_git": {
+      "branch": "main",
+      "commit": "dce04686a56253aefba7b18a4fa0937cf1dc987b"
+    },
+    "system": {
+      "python_version": "3.10.20",
+      "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35"
+    },
+    "variant": "replanning"
+  },
+  "task": {
+    "benchmark": "webarena",
+    "task_id": 210,
+    "task_instruction": "Find the customer name and email with phone number 2065555555"
+  },
+  "agent_config": {
+    "llm": {
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "base_url": "http://localhost:11435",
+      "num_ctx": 64000,
+      "timeout_seconds": 300,
+      "seed": 42
+    },
+    "planner": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 8192,
+      "reasoning_effort": "medium",
+      "max_steps": 4,
+      "max_context_elements": 60,
+      "max_step_chars": 240
+    },
+    "replanning": {
+      "enabled": true,
+      "backtrack_threshold": 3,
+      "action_threshold": 10,
+      "max_replans": 2
+    },
+    "completion_detector": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 12500,
+      "reasoning_effort": "medium",
+      "max_current_observation_chars": 35000,
+      "max_previous_observation_chars": 12000,
+      "max_history_actions": 10
+    },
+    "tracker": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 3000,
+      "reasoning_effort": "medium",
+      "update_interval_actions": 5,
+      "max_observation_chars_per_transition": 12000,
+      "max_current_observation_chars": 25000,
+      "max_failed_paths": 10,
+      "max_lessons": 3
+    },
+    "action_generator": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 25000,
+      "reasoning_effort": "medium",
+      "max_current_observation_chars": 35000,
+      "max_history_observation_chars": 15000,
+      "max_history_actions": 20,
+      "max_history_observations": 2,
+      "max_failed_paths": 10,
+      "max_candidate_actions": 220,
+      "max_selected_actions": 10
+    },
+    "heuristic": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 6000,
+      "reasoning_effort": "medium",
+      "num_samples": 1,
+      "max_current_observation_chars": 35000,
+      "max_history_observation_chars": 15000,
+      "max_history_actions": 20,
+      "max_history_observations": 2,
+      "max_failed_paths": 10
+    },
+    "valid_actions": {
+      "dummy_text": "dummy",
+      "dummy_stop_answer": "done",
+      "max_rows_per_table": 20,
+      "include_click": true,
+      "include_hover": false,
+      "include_type": true,
+      "include_scroll": false,
+      "include_press": false,
+      "include_new_tab": false,
+      "include_close_tab": false,
+      "include_tab_focus": true,
+      "include_go_back": false,
+      "include_go_forward": false,
+      "include_goto_current_url": false,
+      "include_stop": false,
+      "skip_filled_text_inputs": false,
+      "randomize_action_order": false,
+      "action_order_seed": 1,
+      "scroll_directions": [
+        "down",
+        "up"
+      ],
+      "type_enter_flags": [
+        0
+      ]
+    },
+    "state_observer": {
+      "hash_size": 16,
+      "strip_element_ids_from_state_id": true,
+      "strip_focus_flags": true
+    },
+    "recovery": {
+      "reset_trace_on_backtrack": true,
+      "clear_bookmarks_on_initial_reset": false,
+      "clear_bookmarks_on_backtrack_reset": false,
+      "allow_state_mismatch": true,
+      "state_difference_tolerance": 0.1
+    },
+    "use_planner": true,
+    "plan_steps": null,
+    "max_dfs_decisions": 50,
+    "webarena_root": "/home/ammar/projects/webarena",
+    "headless": true,
+    "current_viewport_only": false,
+    "print_observations": true,
+    "observation_type": "accessibility_tree",
+    "viewport_width": 1280,
+    "viewport_height": 720,
+    "sleep_after_execution_seconds": 8.0,
+    "reset_docker_container": true,
+    "search_algorithm": "online_dfs",
+    "backtracking_mode": "reset_and_replay"
+  },
+  "result": {
+    "agent_completed": true,
+    "success": true,
+    "final_answer": "Adam Garcia, gamingpro456@gmail.com",
+    "reason": "goal state reached: Phone number 2065555555 is present in the customer table with name Adam Garcia and email gamingpro456@gmail.com.",
+    "decisions": 3,
+    "final_state_id": "d83b3cf01aac8b49",
+    "final_url": "http://localhost:7780/admin/customer/index/",
+    "validator_status": "pass",
+    "validator_score": 1.0,
+    "validator_error": null
+  },
+  "metrics": {
+    "exploration_actions": 2,
+    "replay_actions": 0,
+    "backtrack_count": 0,
+    "backtrack_depth_total": 0,
+    "max_backtrack_depth": 0,
+    "recovery_reset_count": 0,
+    "successful_recoveries": 0,
+    "replay_failures": 0,
+    "unique_states_visited": 3,
+    "max_search_depth": 2,
+    "final_path_length": 2,
+    "agent_runtime_seconds": 68.41393203100597,
+    "recovery_runtime_seconds": 0.0,
+    "evaluation_runtime_seconds": 0.0006304609996732324,
+    "action_generation_calls": 2,
+    "candidate_actions_generated": 46,
+    "candidate_actions_considered": 46,
+    "selected_actions": 3,
+    "heuristic_scoring_calls": 2,
+    "heuristic_llm_calls": 2,
+    "heuristic_actions_scored": 3,
+    "replanning_attempts": 0,
+    "replanning_changes": 0,
+    "replanning_frontier_invalidations": 0,
+    "replanning_states_invalidated": 0,
+    "replanning_trigger_tracker": 0,
+    "replanning_trigger_backtracks": 0,
+    "replanning_trigger_actions": 0,
+    "total_environment_actions": 2,
+    "average_backtrack_depth": 0.0,
+    "recovery_success_rate": null
+  },
+  "llm_metrics": {
+    "overall": {
+      "call_count": 8,
+      "runtime_seconds": 32.942182733000664,
+      "prompt_tokens": 49503,
+      "completion_tokens": 4060,
+      "total_tokens": 53563
+    },
+    "agent": {
+      "call_count": 8,
+      "runtime_seconds": 32.942182733000664,
+      "prompt_tokens": 49503,
+      "completion_tokens": 4060,
+      "total_tokens": 53563
+    },
+    "evaluation": {
+      "call_count": 0,
+      "runtime_seconds": 0,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "total_tokens": null
+    },
+    "by_module": {
+      "action_generator": {
+        "call_count": 2,
+        "runtime_seconds": 9.938120421000349,
+        "prompt_tokens": 12326,
+        "completion_tokens": 1314,
+        "total_tokens": 13640
+      },
+      "completion_detector": {
+        "call_count": 3,
+        "runtime_seconds": 17.104043352999724,
+        "prompt_tokens": 26099,
+        "completion_tokens": 2130,
+        "total_tokens": 28229
+      },
+      "heuristic_scorer": {
+        "call_count": 2,
+        "runtime_seconds": 4.677375433995621,
+        "prompt_tokens": 9958,
+        "completion_tokens": 485,
+        "total_tokens": 10443
+      },
+      "planner": {
+        "call_count": 1,
+        "runtime_seconds": 1.222643525004969,
+        "prompt_tokens": 1120,
+        "completion_tokens": 131,
+        "total_tokens": 1251
+      }
+    }
+  },
+  "llm_calls": [
+    {
+      "index": 1,
+      "module": "planner",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 1.222643525004969,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 8192,
+      "reasoning_effort": "medium",
+      "prompt_chars": 4766,
+      "response_chars": 180,
+      "prompt_tokens": 1120,
+      "completion_tokens": 131,
+      "total_tokens": 1251,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 2,
+      "module": "completion_detector",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 1.4125994829955744,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 12500,
+      "reasoning_effort": "medium",
+      "prompt_chars": 13725,
+      "response_chars": 159,
+      "prompt_tokens": 3750,
+      "completion_tokens": 106,
+      "total_tokens": 3856,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 3,
+      "module": "action_generator",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 3.0312956720008515,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 25000,
+      "reasoning_effort": "medium",
+      "prompt_chars": 17569,
+      "response_chars": 66,
+      "prompt_tokens": 4647,
+      "completion_tokens": 367,
+      "total_tokens": 5014,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 4,
+      "module": "heuristic_scorer",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 1.587924903993553,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 6000,
+      "reasoning_effort": "medium",
+      "prompt_chars": 12133,
+      "response_chars": 118,
+      "prompt_tokens": 3510,
+      "completion_tokens": 144,
+      "total_tokens": 3654,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 5,
+      "module": "completion_detector",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 2.200888516003033,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 12500,
+      "reasoning_effort": "medium",
+      "prompt_chars": 23192,
+      "response_chars": 176,
+      "prompt_tokens": 6662,
+      "completion_tokens": 199,
+      "total_tokens": 6861,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 6,
+      "module": "action_generator",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 6.906824748999497,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 25000,
+      "reasoning_effort": "medium",
+      "prompt_chars": 27487,
+      "response_chars": 79,
+      "prompt_tokens": 7679,
+      "completion_tokens": 947,
+      "total_tokens": 8626,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 7,
+      "module": "heuristic_scorer",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 3.0894505300020683,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 6000,
+      "reasoning_effort": "medium",
+      "prompt_chars": 21690,
+      "response_chars": 179,
+      "prompt_tokens": 6448,
+      "completion_tokens": 341,
+      "total_tokens": 6789,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 8,
+      "module": "completion_detector",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 13.490555354001117,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 12500,
+      "reasoning_effort": "medium",
+      "prompt_chars": 49201,
+      "response_chars": 242,
+      "prompt_tokens": 15687,
+      "completion_tokens": 1825,
+      "total_tokens": 17512,
+      "success": true,
+      "error": null
+    }
+  ]
+}
