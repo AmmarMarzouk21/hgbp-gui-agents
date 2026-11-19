@@ -1,0 +1,421 @@
+{
+  "schema_version": 1,
+  "run_id": "shopping_admin_20261116_122554_task_77",
+  "started_at_utc": "2026-11-16T15:34:13.611557+00:00",
+  "finished_at_utc": "2026-11-16T15:36:04.069173+00:00",
+  "experiment": {
+    "code_git": {
+      "branch": "adaptive-frontier",
+      "commit": "fb71d2fef383421492b233b5170e3285e20c8860"
+    },
+    "webarena_git": {
+      "branch": "main",
+      "commit": "dce04686a56253aefba7b18a4fa0937cf1dc987b"
+    },
+    "system": {
+      "python_version": "3.10.20",
+      "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35"
+    },
+    "variant": "adaptive-frontier"
+  },
+  "task": {
+    "benchmark": "webarena",
+    "task_id": 77,
+    "task_instruction": "What is the total count of Pending reviews amongst all the reviews?"
+  },
+  "agent_config": {
+    "features": {
+      "use_tracker": true,
+      "use_heuristics": true,
+      "frontier_reconsideration": {
+        "enabled": true,
+        "failed_returns_threshold": 2,
+        "review_on_exhaustion": true,
+        "max_reviews_per_state": 1,
+        "max_new_actions": 2
+      }
+    },
+    "llm": {
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "base_url": "http://localhost:11435",
+      "num_ctx": 64000,
+      "timeout_seconds": 300,
+      "seed": 42
+    },
+    "planner": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 8192,
+      "reasoning_effort": "medium",
+      "max_steps": 4,
+      "max_context_elements": 60,
+      "max_step_chars": 240
+    },
+    "completion_detector": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 12500,
+      "reasoning_effort": "medium",
+      "max_current_observation_chars": 35000,
+      "max_previous_observation_chars": 12000,
+      "max_history_actions": 10
+    },
+    "tracker": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 3000,
+      "reasoning_effort": "medium",
+      "update_interval_actions": 5,
+      "max_observation_chars_per_transition": 12000,
+      "max_current_observation_chars": 25000,
+      "max_failed_paths": 10,
+      "max_lessons": 3
+    },
+    "action_generator": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 25000,
+      "reasoning_effort": "medium",
+      "max_current_observation_chars": 35000,
+      "max_history_observation_chars": 15000,
+      "max_history_actions": 20,
+      "max_history_observations": 2,
+      "max_failed_paths": 10,
+      "max_candidate_actions": 220,
+      "max_selected_actions": 10
+    },
+    "heuristic": {
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 6000,
+      "reasoning_effort": "medium",
+      "num_samples": 1,
+      "max_current_observation_chars": 35000,
+      "max_history_observation_chars": 15000,
+      "max_history_actions": 20,
+      "max_history_observations": 2,
+      "max_failed_paths": 10
+    },
+    "valid_actions": {
+      "dummy_text": "dummy",
+      "dummy_stop_answer": "done",
+      "max_rows_per_table": 20,
+      "include_click": true,
+      "include_hover": false,
+      "include_type": true,
+      "include_scroll": false,
+      "include_press": false,
+      "include_new_tab": false,
+      "include_close_tab": false,
+      "include_tab_focus": true,
+      "include_go_back": false,
+      "include_go_forward": false,
+      "include_goto_current_url": false,
+      "include_stop": false,
+      "skip_filled_text_inputs": false,
+      "randomize_action_order": false,
+      "action_order_seed": 1,
+      "scroll_directions": [
+        "down",
+        "up"
+      ],
+      "type_enter_flags": [
+        0
+      ]
+    },
+    "state_observer": {
+      "hash_size": 16,
+      "strip_element_ids_from_state_id": true,
+      "strip_focus_flags": true
+    },
+    "recovery": {
+      "reset_trace_on_backtrack": true,
+      "clear_bookmarks_on_initial_reset": false,
+      "clear_bookmarks_on_backtrack_reset": false,
+      "allow_state_mismatch": true,
+      "state_difference_tolerance": 0.1
+    },
+    "use_planner": true,
+    "plan_steps": null,
+    "max_dfs_decisions": 50,
+    "webarena_root": "/home/ammar/projects/webarena",
+    "headless": true,
+    "current_viewport_only": false,
+    "print_observations": true,
+    "observation_type": "accessibility_tree",
+    "viewport_width": 1280,
+    "viewport_height": 720,
+    "sleep_after_execution_seconds": 8.0,
+    "reset_docker_container": true,
+    "search_algorithm": "online_dfs",
+    "backtracking_mode": "reset_and_replay"
+  },
+  "result": {
+    "agent_completed": true,
+    "success": true,
+    "final_answer": "5",
+    "reason": "goal state reached: Visible '5 records found' indicates total pending reviews.",
+    "decisions": 4,
+    "final_state_id": "b638e4b215a2389d",
+    "final_url": "http://localhost:7780/admin/review/product/pending/",
+    "validator_status": "pass",
+    "validator_score": 1.0,
+    "validator_error": null
+  },
+  "metrics": {
+    "exploration_actions": 3,
+    "replay_actions": 0,
+    "backtrack_count": 0,
+    "backtrack_depth_total": 0,
+    "max_backtrack_depth": 0,
+    "recovery_reset_count": 0,
+    "successful_recoveries": 0,
+    "replay_failures": 0,
+    "unique_states_visited": 3,
+    "max_search_depth": 3,
+    "final_path_length": 3,
+    "agent_runtime_seconds": 94.55456354800117,
+    "recovery_runtime_seconds": 0.0,
+    "evaluation_runtime_seconds": 0.03672945499965863,
+    "action_generation_calls": 2,
+    "candidate_actions_generated": 54,
+    "candidate_actions_considered": 54,
+    "selected_actions": 3,
+    "heuristic_scoring_calls": 2,
+    "heuristic_llm_calls": 2,
+    "heuristic_actions_scored": 3,
+    "frontier_reviews": 0,
+    "frontier_new_actions": 0,
+    "frontier_reordered": 0,
+    "total_environment_actions": 3,
+    "average_backtrack_depth": 0.0,
+    "recovery_success_rate": null
+  },
+  "llm_metrics": {
+    "overall": {
+      "call_count": 9,
+      "runtime_seconds": 56.07527716199729,
+      "prompt_tokens": 53921,
+      "completion_tokens": 6997,
+      "total_tokens": 60918
+    },
+    "agent": {
+      "call_count": 9,
+      "runtime_seconds": 56.07527716199729,
+      "prompt_tokens": 53921,
+      "completion_tokens": 6997,
+      "total_tokens": 60918
+    },
+    "evaluation": {
+      "call_count": 0,
+      "runtime_seconds": 0,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "total_tokens": null
+    },
+    "by_module": {
+      "action_generator": {
+        "call_count": 2,
+        "runtime_seconds": 39.80903807099821,
+        "prompt_tokens": 15658,
+        "completion_tokens": 5601,
+        "total_tokens": 21259
+      },
+      "completion_detector": {
+        "call_count": 4,
+        "runtime_seconds": 8.352134446000491,
+        "prompt_tokens": 24133,
+        "completion_tokens": 620,
+        "total_tokens": 24753
+      },
+      "heuristic_scorer": {
+        "call_count": 2,
+        "runtime_seconds": 6.208845420998841,
+        "prompt_tokens": 13012,
+        "completion_tokens": 592,
+        "total_tokens": 13604
+      },
+      "planner": {
+        "call_count": 1,
+        "runtime_seconds": 1.7052592239997466,
+        "prompt_tokens": 1118,
+        "completion_tokens": 184,
+        "total_tokens": 1302
+      }
+    }
+  },
+  "llm_calls": [
+    {
+      "index": 1,
+      "module": "planner",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 1.7052592239997466,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 8192,
+      "reasoning_effort": "medium",
+      "prompt_chars": 4756,
+      "response_chars": 215,
+      "prompt_tokens": 1118,
+      "completion_tokens": 184,
+      "total_tokens": 1302,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 2,
+      "module": "completion_detector",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 1.70599741100159,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 12500,
+      "reasoning_effort": "medium",
+      "prompt_chars": 13766,
+      "response_chars": 140,
+      "prompt_tokens": 3753,
+      "completion_tokens": 130,
+      "total_tokens": 3883,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 3,
+      "module": "action_generator",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 35.407072946998596,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 25000,
+      "reasoning_effort": "medium",
+      "prompt_chars": 17602,
+      "response_chars": 79,
+      "prompt_tokens": 4650,
+      "completion_tokens": 5196,
+      "total_tokens": 9846,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 4,
+      "module": "heuristic_scorer",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 3.676464980999299,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 6000,
+      "reasoning_effort": "medium",
+      "prompt_chars": 12268,
+      "response_chars": 255,
+      "prompt_tokens": 3539,
+      "completion_tokens": 436,
+      "total_tokens": 3975,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 5,
+      "module": "completion_detector",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 1.9385300339999958,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 12500,
+      "reasoning_effort": "medium",
+      "prompt_chars": 22914,
+      "response_chars": 140,
+      "prompt_tokens": 6569,
+      "completion_tokens": 128,
+      "total_tokens": 6697,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 6,
+      "module": "completion_detector",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 2.3325746709997475,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 12500,
+      "reasoning_effort": "medium",
+      "prompt_chars": 24184,
+      "response_chars": 175,
+      "prompt_tokens": 6907,
+      "completion_tokens": 177,
+      "total_tokens": 7084,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 7,
+      "module": "action_generator",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 4.4019651239996165,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 25000,
+      "reasoning_effort": "medium",
+      "prompt_chars": 38675,
+      "response_chars": 66,
+      "prompt_tokens": 11008,
+      "completion_tokens": 405,
+      "total_tokens": 11413,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 8,
+      "module": "heuristic_scorer",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 2.5323804399995424,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 6000,
+      "reasoning_effort": "medium",
+      "prompt_chars": 31746,
+      "response_chars": 151,
+      "prompt_tokens": 9473,
+      "completion_tokens": 156,
+      "total_tokens": 9629,
+      "success": true,
+      "error": null
+    },
+    {
+      "index": 9,
+      "module": "completion_detector",
+      "phase": "agent",
+      "client": "ollama_native",
+      "model": "gpt-oss:20b",
+      "duration_seconds": 2.375032329999158,
+      "temperature": 0.0,
+      "top_p": 0.95,
+      "max_tokens": 12500,
+      "reasoning_effort": "medium",
+      "prompt_chars": 23472,
+      "response_chars": 137,
+      "prompt_tokens": 6904,
+      "completion_tokens": 185,
+      "total_tokens": 7089,
+      "success": true,
+      "error": null
+    }
+  ]
+}
