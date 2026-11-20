@@ -49,7 +49,7 @@ from hgbp_agent.modules.actions.valid_actions import (
 )
 from hgbp_agent.modules.completion.completion_detector import LLMCompletionDetector
 from hgbp_agent.modules.heuristics.action_heuristic import (
-    LLMActionHeuristic,
+    NoOpActionHeuristic,
 )
 from hgbp_agent.modules.planning.planner import LLMPlanner
 from hgbp_agent.modules.planning.task_plan import (
@@ -143,10 +143,7 @@ def run_webarena_task(
             **asdict(config.action_generator),
         )
 
-        heuristic_scorer = LLMActionHeuristic(
-            llm_client=llm_client,
-            **asdict(config.heuristic),
-        )
+        heuristic_scorer = NoOpActionHeuristic()
 
         return run_pipeline(
             env=env,
