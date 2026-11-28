@@ -1,3 +1,11 @@
+
+# Adapted from the WebArena evaluation implementation:
+# https://github.com/web-arena-x/webarena
+#
+# Original work licensed under Apache License 2.0.
+# Modified to use the project's configured LLM client.
+
+
 from __future__ import annotations
 
 from typing import Any
