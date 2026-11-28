@@ -164,3 +164,15 @@ The available suite configurations may differ between branches.
 - `results/suites/` — Suite results and aggregate evaluations, where available.
 
 See [Results Documentation](results/README.md).
+
+
+## License
+
+Copyright 2026 Ammar Marzouk.
+
+This project is licensed under the Apache License, Version 2.0.
+See [LICENSE](LICENSE).
+
+The local LLM-based fuzzy matching and unachievable-task evaluation
+logic is adapted from [WebArena](https://github.com/web-arena-x/webarena)
+(Apache License 2.0) to support evaluation using locally hosted LLMs.
